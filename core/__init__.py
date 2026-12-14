@@ -1,6 +1,6 @@
 from . import builder
 from .callback import Callback
-from .config import load_config
+from .config import get_defaults, load_config, merge_config
 from .register import (
     Registry,
     MODULES,
@@ -22,7 +22,9 @@ from .register import (
 __all__ = [
     "builder",
     "Callback",
+    "get_defaults",
     "load_config",
+    "merge_config",
     "Registry",
     "MODULES",
     "ACTIVATIONS",

@@ -23,15 +23,12 @@ models:
 data_module:
   type: mnist
   data_dir: datasets/data/mnist
-  batch_size: 64
-  num_workers: 2
 
 loss:
   type: CrossEntropyLoss
 
 optimizer:
   type: Adam
-  lr: 0.001
 
 trainer:
   epochs: 10

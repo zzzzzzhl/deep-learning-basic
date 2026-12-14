@@ -1,15 +1,17 @@
 from torch import nn
-from core import MODULES
+from core import MODULES, get_defaults
 from core.builder import build_activation, build_norm, build_pooling
 
-"""
-    卷积模块
-"""
+_defaults = get_defaults("modules", "ConvBlock")
+
+
 @MODULES.register("ConvBlock")
 class ConvBlock(nn.Module):
-    def __init__(self, in_channels, out_channels, kernel_size=3, stride=1,
-                 padding=1, batch_norm=False, pool=False, activation="ReLU",
-                 norm=None):
+    def __init__(self, in_channels, out_channels,
+                 kernel_size=_defaults["kernel_size"], stride=_defaults["stride"],
+                 padding=_defaults["padding"], batch_norm=_defaults["batch_norm"],
+                 pool=_defaults["pool"], activation=_defaults["activation"],
+                 norm=_defaults["norm"]):
         super().__init__()
 
         layers = [

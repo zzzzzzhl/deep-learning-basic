@@ -23,7 +23,7 @@ class BaseExperiment(ABC):
     def __init__(self, config_path):
         self.config = load_config(config_path)
         self.fit_args = self.config["trainer"].copy()
-        self.device = get_device(self.fit_args.pop("device", "auto"))
+        self.device = get_device(self.fit_args.pop("device"))
 
     def build_data(self):
         data_module = builder.build_data_module(self.config["data_module"])

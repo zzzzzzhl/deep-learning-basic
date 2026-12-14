@@ -3,8 +3,12 @@ from copy import copy
 import torch
 from torch.utils.data import random_split
 
+from core import get_defaults
 from .data_module import BaseDataModule
 from ...transforms import ClassificationTransform
+
+
+_defaults = get_defaults("classification_data")
 
 
 class ClassificationDataModule(BaseDataModule):
@@ -14,7 +18,7 @@ class ClassificationDataModule(BaseDataModule):
 
     def __init__(self, data_dir, batch_size, num_workers,
                  train_transform=None, val_transform=None, test_transform=None,
-                 val_size=5000, seed=42, collate_fn=None):
+                 val_size=_defaults["val_size"], seed=_defaults["seed"], collate_fn=None):
         super().__init__(
             data_dir, batch_size, num_workers,
             train_transform=self._build_transform(train_transform),

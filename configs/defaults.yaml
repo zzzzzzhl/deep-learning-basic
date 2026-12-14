@@ -1,0 +1,70 @@
+# 实验配置覆盖这里的默认值。字典逐层合并，列表整体替换。
+experiment:
+  trainer:
+    device: auto
+    val_interval: 0
+  metrics:
+    - type: Accuracy
+  scheduler: null
+  callbacks:
+    - type: logger
+    - type: checkpoint
+
+# 按注册器和组件名分组，避免不同注册器中的同名组件相互影响。
+modules:
+  ConvBlock:
+    kernel_size: 3
+    stride: 1
+    padding: 1
+    batch_norm: false
+    norm: null
+    activation: ReLU
+    pool: false
+
+  BasicBlock:
+    stride: 1
+    norm: BatchNorm2d
+    activation: ReLU
+    out_activation: ReLU
+
+  ClassificationHead:
+    pool: null
+    dropout: 0
+
+  YOLOv1Head:
+    feature_size: 7
+    grid_size: 7
+    boxes_per_cell: 2
+    hidden_dim: 4096
+    dropout: 0.5
+    activation:
+      type: LeakyReLU
+      negative_slope: 0.1
+    pool: null
+
+classification_data: &classification
+  batch_size: 64
+  num_workers: 2
+  val_size: 5000
+  seed: 42
+  train_transform: null
+  val_transform: null
+  test_transform: null
+  collate_fn: null
+
+data_modules:
+  mnist: *classification
+  cifar10: *classification
+
+optimizers:
+  Adam:
+    lr: 0.001
+
+callbacks:
+  logger:
+    log_file: outputs/train.log
+  checkpoint:
+    save_dir: outputs/checkpoints
+    interval: 0
+    save_best: false
+    save_last: true

@@ -1,4 +1,5 @@
 from .classification import ClassificationHead
-from . import detection, segmentation
+from .detection import YOLOv1Head
+from . import segmentation
 
-__all__ = ["ClassificationHead"]
+__all__ = ["ClassificationHead", "YOLOv1Head"]

@@ -2,6 +2,7 @@ from functools import partial
 
 from torch import nn
 
+from .config import component_config
 from .register import (
     ACTIVATIONS, CALLBACKS, COLLATES, DATA_MODULES, DATASETS, LOSSES, MODELS,
     METRICS, MODULES, NORMS, OPTIMIZERS, POOLINGS, SCHEDULERS, TRANSFORMS,
@@ -10,10 +11,7 @@ from .register import (
 
 def build_from_config(config, registry, **kwargs):
     """按名称或配置字典创建组件，运行时参数优先于配置。"""
-    if isinstance(config, str):
-        config = {"type": config}
-
-    config = config.copy()
+    config = component_config(registry.name, config)
     name = config.pop("type")
     component = registry.get(name)
     config.update(kwargs)

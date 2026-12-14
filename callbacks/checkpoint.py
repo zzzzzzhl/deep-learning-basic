@@ -1,6 +1,8 @@
 import torch
 from pathlib import Path
-from core import CALLBACKS, Callback
+from core import CALLBACKS, Callback, get_defaults
+
+_defaults = get_defaults("callbacks", "checkpoint")
 
 """
     检查点保存回调，输入保存地址以及对应的保存间隔
@@ -11,7 +13,8 @@ from core import CALLBACKS, Callback
 """
 @CALLBACKS.register("checkpoint")
 class CheckpointCallback(Callback):
-    def __init__(self, save_dir="outputs/checkpoints", interval=0, save_best=False, save_last=True):
+    def __init__(self, save_dir=_defaults["save_dir"], interval=_defaults["interval"],
+                 save_best=_defaults["save_best"], save_last=_defaults["save_last"]):
         self.save_dir = Path(save_dir)
         self.interval = interval
         self.save_best = save_best

@@ -1,6 +1,7 @@
 import torch
 
-from callbacks import CheckpointCallback, LoggerCallback
+from core import builder, get_defaults
+import callbacks  # 注册内置回调
 from utils import get_device, move_to_device
 
 """
@@ -13,6 +14,9 @@ from utils import get_device, move_to_device
     训练设备
     保存权重等回调
 """
+_defaults = get_defaults("experiment")
+
+
 class BaseTrainer:
     def __init__(self, 
                  task, 
@@ -20,7 +24,7 @@ class BaseTrainer:
                  train_loader, 
                  val_loader = None,
                  scheduler = None, 
-                 device = "auto",
+                 device = _defaults["trainer"]["device"],
                  callbacks = None):
 
         self.device = get_device(device)
@@ -34,9 +38,9 @@ class BaseTrainer:
         self.best_val_loss = float("inf")
         self.val_epoch = 0
 
-        self.callbacks = callbacks if callbacks is not None else [
-            LoggerCallback(), CheckpointCallback()
-        ]
+        if callbacks is None:
+            callbacks = builder.build_callbacks(_defaults["callbacks"])
+        self.callbacks = callbacks
 
     """
         触发回调
@@ -94,7 +98,7 @@ class BaseTrainer:
     """
         完整的训练过程，参数epoch个数，多少epoch验证一次
     """
-    def fit(self, epochs, val_interval = 0):
+    def fit(self, epochs, val_interval=_defaults["trainer"]["val_interval"]):
         self._call_callbacks("on_train_begin")
 
         for epoch in range(self.epoch + 1, epochs + 1):

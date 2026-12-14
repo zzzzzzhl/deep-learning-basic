@@ -1,4 +1,4 @@
-from core import builder
+from core import builder, get_defaults
 from utils import compute_ratio
 from ..base import SupervisedTask
 
@@ -8,7 +8,7 @@ class ClassificationTask(SupervisedTask):
 
     def __init__(self, model, criterion, metrics=None):
         super().__init__(model, criterion)
-        self.metric_configs = ["Accuracy"] if metrics is None else metrics
+        self.metric_configs = get_defaults("experiment")["metrics"] if metrics is None else metrics
 
     def on_test_start(self):
         self.metrics = builder.build_metrics(self.metric_configs)
