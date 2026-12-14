@@ -1,7 +1,1 @@
-from torch import nn
-
-from core.register import LOSSES
-
-LOSSES.register("CrossEntropyLoss")(nn.CrossEntropyLoss)
-LOSSES.register("MSELoss")(nn.MSELoss)
-LOSSES.register("L1Loss")(nn.L1Loss)
+"""在此定义或导入自定义损失函数，内置损失由 torch.nn 提供。"""

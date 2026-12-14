@@ -1,5 +1,6 @@
 from torch import nn
-from core.register import MODULES
+from core import MODULES
+from core.builder import build_pooling
 
 """
     分类任务的适配头
@@ -16,10 +17,8 @@ class ClassificationHead(nn.Module):
 
         layers = []
 
-        if pool is not None:
-            config = pool.copy()
-            name = config.pop("type")
-            layers.append(getattr(nn, name)(**config))
+        if pool:
+            layers.append(build_pooling(pool))
 
         layers.append(nn.Flatten())
 

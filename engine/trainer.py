@@ -1,8 +1,7 @@
 import torch
 
-from callbacks.checkpoint import CheckpointCallback
-from callbacks.logger import LoggerCallback
-from utils.device import get_device, move_to_device
+from callbacks import CheckpointCallback, LoggerCallback
+from utils import get_device, move_to_device
 
 """
     训练类的基类，希望传入的参数

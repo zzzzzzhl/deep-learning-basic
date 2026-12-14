@@ -1,0 +1,72 @@
+# Resnet18
+models:
+  resnet:
+    type: resnet
+
+    stem:
+      type: ConvBlock
+      in_channels: 3
+      out_channels: 64
+      kernel_size: 3
+      stride: 1
+      padding: 1
+      norm: BatchNorm2d
+
+    backbone:
+      block:
+        type: BasicBlock
+        norm: BatchNorm2d
+        activation: ReLU
+        out_activation: ReLU
+      channels: [64, 128, 256, 512]
+      layers: [2, 2, 2, 2]
+      strides: [1, 2, 2, 2]
+
+    head:
+      type: ClassificationHead
+      in_features: 512
+      num_classes: 10
+      pool:
+        type: AdaptiveAvgPool2d
+        output_size: 1
+
+data_module:
+  type: cifar10
+  data_dir: datasets/data/cifar10
+  batch_size: 64
+  num_workers: 2
+
+  train_transform:
+    - type: RandomCrop
+      size: 32
+      padding: 4
+    - type: RandomHorizontalFlip
+      p: 0.5
+    - type: Normalize
+      mean: [0.4914, 0.4822, 0.4465]
+      std: [0.2470, 0.2435, 0.2616]
+
+  val_transform:
+    - type: Normalize
+      mean: [0.4914, 0.4822, 0.4465]
+      std: [0.2470, 0.2435, 0.2616]
+
+  test_transform:
+    - type: Normalize
+      mean: [0.4914, 0.4822, 0.4465]
+      std: [0.2470, 0.2435, 0.2616]
+
+metrics:
+  - type: Accuracy
+  - type: Precision
+  - type: Recall
+
+loss:
+  type: CrossEntropyLoss
+
+optimizer:
+  type: Adam
+  lr: 0.001
+
+trainer:
+  epochs: 100

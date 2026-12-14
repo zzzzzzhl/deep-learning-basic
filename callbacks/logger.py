@@ -1,8 +1,7 @@
 from time import perf_counter
 
-from core.callback import Callback
-from core.register import CALLBACKS
-from utils.logger import get_logger
+from core import CALLBACKS, Callback
+from utils import get_logger
 
 """
     日志回调通用实现，开始结束和epoch结束都会打印

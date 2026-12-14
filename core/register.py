@@ -1,46 +1,49 @@
+from importlib import import_module
 
-"""
-    注册器类，可以根据模型名称找到对应的组件
-"""
+
 class Registry:
-    def __init__(self, name):
+    """优先查找自定义组件，未命中时再从指定的内置模块查找。"""
+
+    def __init__(self, name, builtin_module=None):
         self.name = name
+        self.builtin_module = builtin_module
         self._modules = {}
 
     def register(self, name):
-        def decorator(cls):
+        def decorator(component):
             if name in self._modules:
-                raise KeyError(f"{name} 已经注册")
+                raise KeyError(f"{self.name} 中的 {name} 已经注册")
 
-            self._modules[name] = cls
-            return cls
-        
+            self._modules[name] = component
+            return component
+
         return decorator
 
     def get(self, name):
-        if name not in self._modules:
-            raise KeyError(f"{name} 未注册")
+        if name in self._modules:
+            return self._modules[name]
 
-        return self._modules[name]
+        if self.builtin_module is not None:
+            # 按需导入，使用自定义组件时无需提前加载 torchvision。
+            module = import_module(self.builtin_module)
+            component = getattr(module, name, None)
+            if not name.startswith("_") and callable(component):
+                return component
 
-"""
-    创建好不同的注册器对象，全局唯一
-    模型内部模块
-    模型本身模块
-    数据读取
-    数据加载模块
-    损失
-    预处理模块
-    训练回调
-    优化器
-    学习率调度器
-"""
-MODULES = Registry("modules")
-MODELS = Registry("models")
-DATASETS = Registry("datasets")
+        raise KeyError(f"{self.name} 中找不到组件 {name!r}")
+
+
+MODULES = Registry("modules", "torch.nn")
+ACTIVATIONS = Registry("activations", "torch.nn")
+POOLINGS = Registry("poolings", "torch.nn")
+NORMS = Registry("norms", "torch.nn")
+METRICS = Registry("metrics")
+MODELS = Registry("models", "torchvision.models")
+DATASETS = Registry("datasets", "torchvision.datasets")
 DATA_MODULES = Registry("data_modules")
-LOSSES = Registry("losses")
-TRANSFORMS = Registry("transforms")
+COLLATES = Registry("collates")
+LOSSES = Registry("losses", "torch.nn")
+TRANSFORMS = Registry("transforms", "torchvision.transforms")
 CALLBACKS = Registry("callbacks")
-OPTIMIZERS = Registry("optimizers")
-SCHEDULERS = Registry("schedulers")
+OPTIMIZERS = Registry("optimizers", "torch.optim")
+SCHEDULERS = Registry("schedulers", "torch.optim.lr_scheduler")

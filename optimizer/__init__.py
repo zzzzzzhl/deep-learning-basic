@@ -1,6 +1,1 @@
-from torch import optim
-from core.register import OPTIMIZERS
-
-OPTIMIZERS.register("Adam")(optim.Adam)
-OPTIMIZERS.register("AdamW")(optim.AdamW)
-OPTIMIZERS.register("SGD")(optim.SGD)
+"""在此导入自定义优化器，内置优化器由 torch.optim 提供。"""

@@ -1,9 +1,6 @@
 from pathlib import Path
 
-# 注册 MNIST 数据模块和 SimpleCNN 模型。
-import datasets.modules.mnist
-import models.classifiers.simple_cnn
-from engine.experiment import ClassificationExperiment
+from engine import ClassificationExperiment
 
 
 def main():

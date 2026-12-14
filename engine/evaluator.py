@@ -1,6 +1,6 @@
 import torch
 
-from utils.device import move_to_device
+from utils import move_to_device
 
 """
     评测的基类

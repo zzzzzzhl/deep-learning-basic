@@ -1,5 +1,6 @@
 from torch import nn
-from core.register import MODULES
+from core import MODULES
+from core.builder import build_activation, build_norm, build_pooling
 
 """
     卷积模块
@@ -7,28 +8,24 @@ from core.register import MODULES
 @MODULES.register("ConvBlock")
 class ConvBlock(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size=3, stride=1,
-                 padding=1, batch_norm=False, pool=False, activation="ReLU"):
+                 padding=1, batch_norm=False, pool=False, activation="ReLU",
+                 norm=None):
         super().__init__()
 
         layers = [
             nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding)
         ]
 
-        if batch_norm:
-            layers.append(nn.BatchNorm2d(out_channels))
-        """
-            根据传入的配置，激活函数也作为可配置选项
-        """
+        if norm is None:
+            norm = batch_norm
+        if norm:
+            layers.append(build_norm(norm, out_channels))
+
         if activation is not None:
-            if isinstance(activation, str):
-                activation = {"type": activation}
+            layers.append(build_activation(activation))
 
-            config = activation.copy()
-            name = config.pop("type")
-
-            layers.append(getattr(nn, name)(**config))
         if pool:
-            layers.append(nn.MaxPool2d(2))
+            layers.append(build_pooling(pool))
 
         self.layers = nn.Sequential(*layers)
 

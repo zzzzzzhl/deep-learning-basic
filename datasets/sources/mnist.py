@@ -2,8 +2,8 @@ import torch
 import numpy as np
 from pathlib import Path
 
-from datasets.base import BaseDataset
-from core.register import DATASETS
+from core import DATASETS
+from ..base import BaseDataset
 
 @DATASETS.register("mnist")
 class MNISTDataset(BaseDataset):

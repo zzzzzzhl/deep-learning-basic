@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from torch.utils.data import DataLoader
 
+from core import builder
+
 """
     数据加载的基类，需要传入的参数
     数据集地址
@@ -11,11 +13,14 @@ from torch.utils.data import DataLoader
     测试预处理
 """
 class BaseDataModule(ABC):
-    def __init__(self, data_dir, batch_size, num_workers, train_transform = None, val_transform = None, test_transform = None):
+    def __init__(self, data_dir, batch_size, num_workers,
+                 train_transform=None, val_transform=None, test_transform=None,
+                 collate_fn=None):
 
         self.data_dir = data_dir
         self.batch_size = batch_size
         self.num_workers = num_workers
+        self.collate_fn = builder.build_collate(collate_fn)
 
         self.train_transform = train_transform
         self.val_transform = val_transform
@@ -37,7 +42,8 @@ class BaseDataModule(ABC):
             dataset,
             batch_size=self.batch_size,
             shuffle=shuffle,
-            num_workers=self.num_workers
+            num_workers=self.num_workers,
+            collate_fn=self.collate_fn,
         )
 
     def train_dataloader(self):

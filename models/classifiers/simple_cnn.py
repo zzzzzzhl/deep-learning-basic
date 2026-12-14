@@ -1,9 +1,6 @@
 from torch import nn
-from core.register import MODELS, MODULES
-from core.builder import build_from_config
 
-import models.modules.conv
-import models.modules.heads
+from core import MODELS, builder
 
 """
     简单模型，可用于训练mnist数据集
@@ -16,10 +13,10 @@ class SimpleCNN(nn.Module):
         self.backbone = nn.Sequential()
 
         for config in backbone:
-            module = build_from_config(config, MODULES)
+            module = builder.build_module(config)
             self.backbone.append(module)
 
-        self.head = build_from_config(head, MODULES)
+        self.head = builder.build_module(head)
 
     def forward(self, x):
         for block_idx, block in enumerate(self.backbone):

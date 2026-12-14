@@ -1,16 +1,18 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-# 注册框架内置的损失函数、优化器和学习率调度器。
-import utils.loss
+# 导入项目组件，执行自定义注册装饰器。
+import datasets
+import models
 import optimizer
 import scheduler
-from core import builder
-from core.config import load_config
-from engine.evaluator import BaseEvaluator
-from engine.trainer import BaseTrainer
-from engine.tasks import ClassificationTask, SupervisedTask
-from utils.device import get_device
+import utils.loss
+
+from core import builder, load_config
+from utils import get_device
+from .evaluator import BaseEvaluator
+from .trainer import BaseTrainer
+from .tasks import ClassificationTask, SupervisedTask
 
 """
     启动类，模型加载的全部封装
@@ -101,15 +103,18 @@ class SupervisedExperiment(BaseExperiment):
 
     task_class = SupervisedTask
 
-    def build_task(self):
+    def build_task(self, **kwargs):
         if len(self.models) != 1:
             raise ValueError(
                 f"默认监督学习任务需要 1 个模型，当前有 {len(self.models)} 个。"
                 "多模型任务请重写 build_task()。"
             )
         model, = self.models.values()
-        return self.task_class(model, self.criterion)
+        return self.task_class(model, self.criterion, **kwargs)
 
 
 class ClassificationExperiment(SupervisedExperiment):
     task_class = ClassificationTask
+
+    def build_task(self):
+        return super().build_task(metrics=self.config.get("metrics"))

@@ -1,7 +1,6 @@
 import torch
 from pathlib import Path
-from core.callback import Callback
-from core.register import CALLBACKS
+from core import CALLBACKS, Callback
 
 """
     检查点保存回调，输入保存地址以及对应的保存间隔
