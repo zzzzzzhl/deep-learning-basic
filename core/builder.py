@@ -1,3 +1,4 @@
+import inspect
 from functools import partial
 
 from torch import nn
@@ -9,20 +10,107 @@ from .register import (
 )
 
 
+"""
+——————————————————————————————————————————  核心构造类 ————————————————————————————————————————
+"""
+
+"""
+    核心构造类
+    找到对应的模型并且合并默认参数，然后执行
+"""
+
 def build_from_config(config, registry, **kwargs):
-    """按名称或配置字典创建组件，运行时参数优先于配置。"""
-    config = component_config(registry.name, config)
-    name = config.pop("type")
-    component = registry.get(name)
+    _, component, config = _resolve_component(config, registry)
     config.update(kwargs)
     return component(**config)
 
+"""
+   循环识别里面多个模型
+"""
 
-def build_components(configs, registry):
-    """批量创建组件，保留配置里指定的实例名称。"""
+def build_components(configs, registry, **kwargs):
     components = {}
     for name, config in configs.items():
-        components[name] = build_from_config(config, registry)
+        components[name] = build_from_config(config, registry, **kwargs)
+    return components
+
+"""
+    多层组装的部分，多个块直接组成ModuList
+"""
+def build_layers(configs, in_channels=None):
+    layers = nn.ModuleList()
+    channels = in_channels
+
+    for config in configs:
+        _, component, params = _resolve_component(config, MODULES)
+        _set_channels(component, params, channels, ("in_channels",))
+
+        layer = component(**params)
+        layers.append(layer)
+
+        channels = _output_channels(layer, params, channels)
+
+    return layers, channels
+
+
+"""
+—————————————————————————————————————————— 多个模块传入直接封装成ModuList ————————————————————————————————————————
+"""
+
+"""
+    合并配置后，找到对应的组件
+"""
+def _resolve_component(config, registry):
+    config = component_config(registry.name, config)
+    name = config.pop("type")
+    return name, registry.get(name), config
+
+"""
+    兼容补齐，如果没有给下一层的输入通道就拿上一层的输出通道补齐
+"""
+def _set_channels(component, params, channels, names):
+    if channels is None:
+        return
+
+    for name in names:
+        if name in params:
+            return
+
+    try:
+        parameters = inspect.signature(component).parameters
+    except (TypeError, ValueError):
+        return
+
+    for name in names:
+        param = parameters.get(name)
+        if param is None:
+            continue
+        if param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            params[name] = channels
+            return
+
+"""
+    获取一层输出通道，给下一层用
+"""
+def _output_channels(layer, params, channels):
+    if hasattr(layer, "out_channels"):
+        return layer.out_channels
+    if "out_channels" in params:
+        return params["out_channels"]
+    return params.get("in_channels", channels)
+
+
+"""
+—————————————————————————————————————————— 具体业务封装 ————————————————————————————————————————
+"""
+
+def _build_list(configs, registry, **kwargs):
+    components = []
+    for config in configs:
+        components.append(build_from_config(config, registry, **kwargs))
     return components
 
 
@@ -39,57 +127,40 @@ def build_pooling(pool):
         pool = {"type": "MaxPool2d", "kernel_size": 2}
     return build_from_config(pool, POOLINGS)
 
+
 def build_norm(norm, channels):
-    """为常用归一化层补齐通道参数，其他参数按配置传入。"""
     if norm is None or norm is False:
         return nn.Identity()
     if norm is True:
         norm = "BatchNorm2d"
-    config = {"type": norm} if isinstance(norm, str) else norm.copy()
-    name = config["type"]
-    if name == "GroupNorm":
-        config.setdefault("num_channels", channels)
-    elif name in ("BatchNorm1d", "BatchNorm2d", "BatchNorm3d", "SyncBatchNorm",
-                  "InstanceNorm1d", "InstanceNorm2d", "InstanceNorm3d"):
-        config.setdefault("num_features", channels)
-    return build_from_config(config, NORMS)
+
+    _, component, params = _resolve_component(norm, NORMS)
+    channel_names = ("num_channels", "num_features", "channels", "in_channels")
+    _set_channels(component, params, channels, channel_names)
+    return component(**params)
+
 
 def build_metrics(configs):
-    """绑定指标函数的配置参数，评估时再传入预测和标签。"""
     metrics = {}
     for item in configs:
-        config = {"type": item} if isinstance(item, str) else item.copy()
-        name = config.pop("name", config["type"].lower())
+        metric_type, metric, params = _resolve_component(item, METRICS)
+        name = params.pop("name", metric_type.lower())
         if name in metrics:
             raise ValueError(f"指标名称重复，请配置不同的 name 字段：{name}")
-        metric = METRICS.get(config.pop("type"))
-        metrics[name] = partial(metric, **config) if config else metric
+        if params:
+            metric = partial(metric, **params)
+        metrics[name] = metric
     return metrics
 
-def build_models(config):
-    return build_components(config, MODELS)
-
-
-def build_module(config):
-    return build_from_config(config, MODULES)
-
-
-def build_dataset(config):
-    return build_from_config(config, DATASETS)
 
 def build_transform(configs):
-    """按配置顺序组合自定义变换和 torchvision 内置变换。"""
     from torchvision.transforms import Compose
 
-    steps = [build_from_config(item, TRANSFORMS) for item in configs]
+    steps = _build_list(configs, TRANSFORMS)
     return Compose(steps)
-
-def build_data_module(config):
-    return build_from_config(config, DATA_MODULES)
 
 
 def build_collate(config):
-    """支持默认组装、直接传入函数或按配置构建组装器。"""
     if config is None or callable(config):
         return config
 
@@ -99,19 +170,39 @@ def build_collate(config):
     return collate_fn
 
 
-def build_loss(config):
-    return build_from_config(config, LOSSES)
-
-
-def build_optimizer(config, params):
-    return build_from_config(config, OPTIMIZERS, params=params)
-
-
 def build_scheduler(config, optimizer):
     if config is None:
         return None
     return build_from_config(config, SCHEDULERS, optimizer=optimizer)
 
 
-def build_callbacks(config):
-    return [build_from_config(item, CALLBACKS) for item in config]
+"""
+—————————————————————————————————————————— 模型组成的封装 ————————————————————————————————————————
+"""
+
+def build_models(config, **kwargs):
+    return build_components(config, MODELS, **kwargs)
+
+
+def build_module(config, **kwargs):
+    return build_from_config(config, MODULES, **kwargs)
+
+
+def build_dataset(config, **kwargs):
+    return build_from_config(config, DATASETS, **kwargs)
+
+
+def build_data_module(config, **kwargs):
+    return build_from_config(config, DATA_MODULES, **kwargs)
+
+
+def build_loss(config, **kwargs):
+    return build_from_config(config, LOSSES, **kwargs)
+
+
+def build_optimizer(config, params, **kwargs):
+    return build_from_config(config, OPTIMIZERS, params=params, **kwargs)
+
+
+def build_callbacks(config, **kwargs):
+    return _build_list(config, CALLBACKS, **kwargs)

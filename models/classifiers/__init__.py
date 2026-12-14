@@ -1,4 +1,3 @@
-from .simple_cnn import SimpleCNN
-from .resnet import ResNet
+from .classifier import Classifier, ResNet, SimpleCNN
 
-__all__ = ["SimpleCNN", "ResNet"]
+__all__ = ["Classifier", "ResNet", "SimpleCNN"]

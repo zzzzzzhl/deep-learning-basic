@@ -1,4 +1,10 @@
 from . import modules
-from .classifiers import SimpleCNN, ResNet
+from .backbones import ResNetBackbone, SimpleCNNBackbone
+from .classifiers import Classifier, ResNet, SimpleCNN
+from . import detectors
 
-__all__ = ["modules", "SimpleCNN", "ResNet"]
+__all__ = [
+    "modules", "detectors",
+    "ResNetBackbone", "SimpleCNNBackbone",
+    "Classifier", "ResNet", "SimpleCNN",
+]
