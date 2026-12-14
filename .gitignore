@@ -1,14 +1,20 @@
-# Local data, weights, generated outputs and caches
-**/data/
-**/datasets/
+# Python caches and generated outputs at any depth
+__pycache__/
+*.pyc
+output/
+outputs/
+
+# Local datasets (keep dataset source code in Git)
+/datasets/data/
+
+# Weights and other generated files
 **/model/
 **/checkpoints/
+**/pretrained/
 **/samples/
-**/outputs/
 **/results/
 **/diagnostics/
 **/logs/
-**/__pycache__/
 **/.cache/
 **/.pytest_cache/
 **/.venv/
@@ -17,7 +23,6 @@
 .DS_Store
 .env
 .env.*
-*.pyc
 *.pth
 *.pt
 *.ckpt
