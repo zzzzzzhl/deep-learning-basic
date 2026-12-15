@@ -6,11 +6,12 @@ from core.builder import build_activation, build_pooling
 
 
 _defaults = get_defaults("modules", "YOLOv1Head")
-"""
-    yolov1的检测头
-"""
 @MODULES.register("YOLOv1Head")
 class YOLOv1Head(nn.Module):
+    """
+        yolov1的检测头
+    """
+
     def __init__(self, in_channels, num_classes,
                     feature_size = _defaults["feature_size"],
                     grid_size=_defaults["grid_size"],
@@ -23,6 +24,7 @@ class YOLOv1Head(nn.Module):
 
         self.feature_size = feature_size
         self.grid_size = grid_size
+        self.num_classes = num_classes
         self.output_dim = boxes_per_cell * 5 + num_classes
 
         self.pool = build_pooling(pool)

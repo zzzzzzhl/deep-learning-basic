@@ -4,8 +4,8 @@ import torch
 from torch.utils.data import random_split
 
 from core import get_defaults
+from core.builder import build_image_transform
 from .data_module import BaseDataModule
-from ...transforms import ClassificationTransform
 
 
 _defaults = get_defaults("classification_data")
@@ -21,21 +21,13 @@ class ClassificationDataModule(BaseDataModule):
                  val_size=_defaults["val_size"], seed=_defaults["seed"], collate_fn=None):
         super().__init__(
             data_dir, batch_size, num_workers,
-            train_transform=self._build_transform(train_transform),
-            val_transform=self._build_transform(val_transform),
-            test_transform=self._build_transform(test_transform),
+            train_transform=build_image_transform(train_transform),
+            val_transform=build_image_transform(val_transform),
+            test_transform=build_image_transform(test_transform),
             collate_fn=collate_fn,
         )
         self.val_size = val_size
         self.seed = seed
-
-    @staticmethod
-    def _build_transform(config):
-        if config is None or callable(config):
-            return config
-        if not isinstance(config, list):
-            raise TypeError("分类预处理配置应为变换列表")
-        return ClassificationTransform(config)
 
     def setup(self):
         if self.dataset_class is None:

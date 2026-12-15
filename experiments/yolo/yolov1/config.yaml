@@ -18,13 +18,10 @@ models:
           negative_slope: 0.1
 
       backbone:
-        - &conv3
-          type: ConvBlock
+        - type: ConvBlock
           out_channels: 192
           activation: *leaky
-
-        - type: MaxPool2d
-          kernel_size: 2
+          pool: true
 
         # 第三阶段
         - &conv1
@@ -34,17 +31,17 @@ models:
           padding: 0
           activation: *leaky
 
-        - <<: *conv3
+        - &conv3
+          type: ConvBlock
           out_channels: 256
+          activation: *leaky
 
         - <<: *conv1
           out_channels: 256
 
         - <<: *conv3
           out_channels: 512
-
-        - type: MaxPool2d
-          kernel_size: 2
+          pool: true
 
         # 第四阶段，重复4次
         - &c256
@@ -66,16 +63,17 @@ models:
           <<: *conv1
           out_channels: 512
 
+        - <<: *conv3
+          out_channels: 1024
+          pool: true
+
+        # 第五阶段
+        - *c512_1
+
         - &c1024
           <<: *conv3
           out_channels: 1024
 
-        - type: MaxPool2d
-          kernel_size: 2
-
-        # 第五阶段
-        - *c512_1
-        - *c1024
         - *c512_1
         - *c1024
         - *c1024
@@ -90,3 +88,30 @@ models:
     head:
       type: YOLOv1Head
       num_classes: 20
+
+loss:
+  type: YOLOv1Loss
+
+data_module:
+  type: voc
+  data_dir: datasets/data/voc2007
+  batch_size: 4
+  num_workers: 0
+
+  train_transform: &transforms
+    - type: ToTensorAll
+
+    - type: DetectionResize
+      size: 448
+      mode: bilinear
+
+  val_transform: *transforms
+
+optimizer:
+  type: SGD
+  lr: 0.0001
+  momentum: 0.9
+  weight_decay: 0.0005
+
+trainer:
+  epochs: 30

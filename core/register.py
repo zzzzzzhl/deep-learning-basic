@@ -47,3 +47,4 @@ TRANSFORMS = Registry("transforms", "torchvision.transforms")
 CALLBACKS = Registry("callbacks")
 OPTIMIZERS = Registry("optimizers", "torch.optim")
 SCHEDULERS = Registry("schedulers", "torch.optim.lr_scheduler")
+

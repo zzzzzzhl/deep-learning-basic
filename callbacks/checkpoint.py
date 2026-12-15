@@ -4,15 +4,16 @@ from core import CALLBACKS, Callback, get_defaults
 
 _defaults = get_defaults("callbacks", "checkpoint")
 
-"""
-    检查点保存回调，输入保存地址以及对应的保存间隔
-    保存目录
-    保存间隔（epoch）
-    是否保存最好的
-    是否保存最新的
-"""
 @CALLBACKS.register("checkpoint")
 class CheckpointCallback(Callback):
+    """
+        检查点保存回调，输入保存地址以及对应的保存间隔
+        保存目录
+        保存间隔（epoch）
+        是否保存最好的
+        是否保存最新的
+    """
+
     def __init__(self, save_dir=_defaults["save_dir"], interval=_defaults["interval"],
                  save_best=_defaults["save_best"], save_last=_defaults["save_last"]):
         self.save_dir = Path(save_dir)

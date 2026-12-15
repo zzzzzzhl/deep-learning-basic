@@ -4,16 +4,22 @@ from .task import BaseTask
 class SupervisedTask(BaseTask):
     """复用输入和目标成对出现的监督学习流程。"""
 
-    def __init__(self, model, criterion):
+    def __init__(self, model, criterion, encoder=None):
         super().__init__()
         self.model = model
         self.criterion = criterion
+        self.encoder = encoder
 
     def forward(self, x):
         return self.model(x)
 
     def _shared_step(self, batch):
         inputs, targets = batch
+
+        if self.encoder is not None:
+            image_size = inputs.shape[-2:]
+            targets = self.encoder(targets, image_size)
+
         predictions = self(inputs)
         return self.criterion(predictions, targets)
 

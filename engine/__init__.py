@@ -1,6 +1,6 @@
 from .evaluator import BaseEvaluator
 from .trainer import BaseTrainer
-from .experiment import BaseExperiment, SupervisedExperiment, ClassificationExperiment
+from .experiment import BaseExperiment, SupervisedExperiment, ClassificationExperiment, DetectionExperiment
 
 __all__ = [
     "BaseEvaluator",
@@ -8,4 +8,5 @@ __all__ = [
     "BaseExperiment",
     "SupervisedExperiment",
     "ClassificationExperiment",
+    "DetectionExperiment",
 ]

@@ -1,11 +1,12 @@
 from torch import nn
 from core import MODULES, builder
 
-"""
-    yolov1的主干网络
-"""
 @MODULES.register("Darknet")
 class Darknet(nn.Module):
+    """
+        yolov1的主干网络
+    """
+
     def __init__(self, stem, backbone):
         super().__init__()
 

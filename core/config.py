@@ -1,12 +1,12 @@
-from copy import deepcopy
-from pathlib import Path
-
-import yaml
-
 """
     这个参数group就代表注册的类别比如modules类，losses类，
     注册的表在register.py文件中
 """
+
+from copy import deepcopy
+from pathlib import Path
+
+import yaml
 
 """
 —————————————————————————————————————————— 读取默认的配置参数 ————————————————————————————————————————
@@ -25,10 +25,10 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULTS_PATH = _PROJECT_ROOT / "configs/defaults.yaml"
 _DEFAULTS = _read_yaml(_DEFAULTS_PATH)
 
-"""
-    用于获取默认配置
-"""
 def get_defaults(group, name=None):
+    """
+        用于获取默认配置
+    """
     values = _DEFAULTS.get(group, {})
     if name is not None:
         values = values.get(name, {})
@@ -38,10 +38,10 @@ def get_defaults(group, name=None):
 —————————————————————————————————————————— 加载配置参数 ————————————————————————————————————————
 """
 
-"""
-    递归合并配置参数
-"""
 def merge_config(defaults, overrides):
+    """
+        递归合并配置参数
+    """
     if not isinstance(defaults, dict) or not isinstance(overrides, dict):
         return deepcopy(overrides)
 
@@ -56,20 +56,20 @@ def merge_config(defaults, overrides):
     return result
 
 
-"""
-    融合输入的配置和默认的配置
-"""
 def component_config(group, config):
+    """
+        融合输入的配置和默认的配置
+    """
     if isinstance(config, str):
         config = {"type": config}
 
     defaults = get_defaults(group, config["type"])
     return merge_config(defaults, config)
 
-"""
-    自动补齐用户没有配置的默认回调
-"""
 def _with_default_callbacks(items):
+    """
+        自动补齐用户没有配置的默认回调
+    """
     callbacks = list(items or [])
     names = set()
     for item in callbacks:
@@ -86,10 +86,10 @@ def _with_default_callbacks(items):
     return callbacks
 
 
-"""
-    加载回调函数
-"""
 def _load_callbacks(items, directory):
+    """
+        加载回调函数
+    """
     path_keys = {
         "logger": "log_file",
         "checkpoint": "save_dir",

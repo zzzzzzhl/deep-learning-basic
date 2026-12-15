@@ -4,20 +4,21 @@ from core import builder, get_defaults
 import callbacks  # 注册内置回调
 from utils import get_device, move_to_device
 
-"""
-    训练类的基类，希望传入的参数
-    模型
-    优化器
-    训练数据集
-    验证数据集，
-    调度器
-    训练设备
-    保存权重等回调
-"""
 _defaults = get_defaults("experiment")
 
 
 class BaseTrainer:
+    """
+        训练类的基类，希望传入的参数
+        模型
+        优化器
+        训练数据集
+        验证数据集，
+        调度器
+        训练设备
+        保存权重等回调
+    """
+
     def __init__(self, 
                  task, 
                  optimizer,
@@ -42,18 +43,18 @@ class BaseTrainer:
             callbacks = builder.build_callbacks(_defaults["callbacks"])
         self.callbacks = callbacks
 
-    """
-        触发回调
-    """
     def _call_callbacks(self, event):
+        """
+            触发回调
+        """
         for callback in self.callbacks:
             func = getattr(callback, event)
             func(self)
 
-    """
-        训练一个epoch
-    """
     def train_one_epoch(self):
+        """
+            训练一个epoch
+        """
         self.task.train()
         total_loss = 0
 
@@ -76,11 +77,11 @@ class BaseTrainer:
         self.train_loss = total_loss / len(self.train_loader)
         return self.train_loss    
 
-    """
-        验证模型
-    """
     @torch.no_grad()
     def validate(self):
+        """
+            验证模型
+        """
         if self.val_loader is None:
             return None
 
@@ -95,10 +96,10 @@ class BaseTrainer:
         self.val_loss = total_loss / len(self.val_loader)
         return self.val_loss
 
-    """
-        完整的训练过程，参数epoch个数，多少epoch验证一次
-    """
     def fit(self, epochs, val_interval=_defaults["trainer"]["val_interval"]):
+        """
+            完整的训练过程，参数epoch个数，多少epoch验证一次
+        """
         self._call_callbacks("on_train_begin")
 
         for epoch in range(self.epoch + 1, epochs + 1):
@@ -119,10 +120,10 @@ class BaseTrainer:
 
         self._call_callbacks("on_train_end")
 
-    """
-        从断点加载模型并继续训练, 输入保存的目录，保存代码在/callbacks中checkpoint中
-    """
     def load_checkpoint(self, path):
+        """
+            从断点加载模型并继续训练, 输入保存的目录，保存代码在/callbacks中checkpoint中
+        """
         checkpoint = torch.load(path, map_location = "cpu", weights_only = True)
 
         self.task.load_state_dict(checkpoint["task"])

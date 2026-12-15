@@ -4,15 +4,16 @@ from core.builder import build_pooling
 
 _defaults = get_defaults("modules", "ClassificationHead")
 
-"""
-    分类任务的适配头
-    输入通道，
-    输出类别数，
-    池化适配，
-    随机丢弃
-"""
 @MODULES.register("ClassificationHead")
 class ClassificationHead(nn.Module):
+    """
+        分类任务的适配头
+        输入通道，
+        输出类别数，
+        池化适配，
+        随机丢弃
+    """
+
     def __init__(self, in_features, num_classes,
                  pool=_defaults["pool"], dropout=_defaults["dropout"]):
         super().__init__()

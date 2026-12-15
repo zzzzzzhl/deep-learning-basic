@@ -14,30 +14,28 @@ from .register import (
 ——————————————————————————————————————————  核心构造类 ————————————————————————————————————————
 """
 
-"""
-    核心构造类
-    找到对应的模型并且合并默认参数，然后执行
-"""
-
 def build_from_config(config, registry, **kwargs):
+    """
+        核心构造类
+        找到对应的模型并且合并默认参数，然后执行
+    """
     _, component, config = _resolve_component(config, registry)
     config.update(kwargs)
     return component(**config)
 
-"""
-   循环识别里面多个模型
-"""
-
 def build_components(configs, registry, **kwargs):
+    """
+       循环识别里面多个模型
+    """
     components = {}
     for name, config in configs.items():
         components[name] = build_from_config(config, registry, **kwargs)
     return components
 
-"""
-    多层组装的部分，多个块直接组成ModuList
-"""
 def build_layers(configs, in_channels=None):
+    """
+        多层组装的部分，多个块直接组成ModuList
+    """
     layers = nn.ModuleList()
     channels = in_channels
 
@@ -57,18 +55,18 @@ def build_layers(configs, in_channels=None):
 —————————————————————————————————————————— 多个模块传入直接封装成ModuList ————————————————————————————————————————
 """
 
-"""
-    合并配置后，找到对应的组件
-"""
 def _resolve_component(config, registry):
+    """
+        合并配置后，找到对应的组件
+    """
     config = component_config(registry.name, config)
     name = config.pop("type")
     return name, registry.get(name), config
 
-"""
-    兼容补齐，如果没有给下一层的输入通道就拿上一层的输出通道补齐
-"""
 def _set_channels(component, params, channels, names):
+    """
+        兼容补齐，如果没有给下一层的输入通道就拿上一层的输出通道补齐
+    """
     if channels is None:
         return
 
@@ -92,10 +90,10 @@ def _set_channels(component, params, channels, names):
             params[name] = channels
             return
 
-"""
-    获取一层输出通道，给下一层用
-"""
 def _output_channels(layer, params, channels):
+    """
+        获取一层输出通道，给下一层用
+    """
     if hasattr(layer, "out_channels"):
         return layer.out_channels
     if "out_channels" in params:
@@ -153,11 +151,37 @@ def build_metrics(configs):
     return metrics
 
 
-def build_transform(configs):
+def _build_callable(config, registry, **kwargs):
+    _, component, params = _resolve_component(config, registry)
+    params.update(kwargs)
+
+    if inspect.isfunction(component):
+        return partial(component, **params)
+
+    return component(**params)
+
+
+def build_transform(configs, *, image_only=False):
+    """根据配置构建数据预处理组件。"""
+    if configs is None or callable(configs):
+        return configs
+
+    import datasets.transforms
     from torchvision.transforms import Compose
 
-    steps = _build_list(configs, TRANSFORMS)
-    return Compose(steps)
+    steps = []
+    for config in configs:
+        step = _build_callable(config, TRANSFORMS)
+        steps.append(step)
+
+    transform = Compose(steps)
+    if image_only:
+        return partial(datasets.transforms.image_transform, transform=transform)
+    return transform
+
+
+def build_image_transform(configs):
+    return build_transform(configs, image_only=True)
 
 
 def build_collate(config):
@@ -197,7 +221,7 @@ def build_data_module(config, **kwargs):
 
 
 def build_loss(config, **kwargs):
-    return build_from_config(config, LOSSES, **kwargs)
+    return _build_callable(config, LOSSES, **kwargs)
 
 
 def build_optimizer(config, params, **kwargs):

@@ -3,16 +3,17 @@ from torch.utils.data import DataLoader
 
 from core import builder
 
-"""
-    数据加载的基类，需要传入的参数
-    数据集地址
-    batchsize大小
-    几个进程加载数据
-    训练预处理
-    验证预处理
-    测试预处理
-"""
 class BaseDataModule(ABC):
+    """
+        数据加载的基类，需要传入的参数
+        数据集地址
+        batchsize大小
+        几个进程加载数据
+        训练预处理
+        验证预处理
+        测试预处理
+    """
+
     def __init__(self, data_dir, batch_size, num_workers,
                  train_transform=None, val_transform=None, test_transform=None,
                  collate_fn=None):

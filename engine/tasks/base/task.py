@@ -1,11 +1,12 @@
 from abc import ABC, abstractmethod
 from torch import nn
 
-"""
-    基本的模型块，所有模型的基类，一个模型可以认为是一个工作
-    @abstractmethod表示一个抽象类，需要继承实现了才能用
-"""
 class BaseTask(nn.Module, ABC):
+    """
+        基本的模型块，所有模型的基类，一个模型可以认为是一个工作
+        @abstractmethod表示一个抽象类，需要继承实现了才能用
+    """
+
     def __init__(self):
         super().__init__()
 

@@ -3,11 +3,12 @@ from time import perf_counter
 from core import CALLBACKS, Callback
 from utils import get_logger
 
-"""
-    日志回调通用实现，开始结束和epoch结束都会打印
-"""
 @CALLBACKS.register("logger")
 class LoggerCallback(Callback):
+    """
+        日志回调通用实现，开始结束和epoch结束都会打印
+    """
+
     def __init__(self, log_file=None):
         self.logger = get_logger(log_file=log_file)
 

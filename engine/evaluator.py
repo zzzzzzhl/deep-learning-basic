@@ -2,10 +2,11 @@ import torch
 
 from utils import move_to_device
 
-"""
-    评测的基类
-"""
 class BaseEvaluator:
+    """
+        评测的基类
+    """
+
     def __init__(self, task, device):
         self.task = task.to(device)
         self.device = device

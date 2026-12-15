@@ -1,11 +1,11 @@
 import logging
 from pathlib import Path
 
-"""
-    全局对象的日志
-"""
 def get_logger(name = "train", log_file = None):
     # 不同任务使用独立的文件处理器。
+    """
+        全局对象的日志
+    """
     if log_file:
         name = f"{name}.{Path(log_file).resolve()}"
     logger = logging.getLogger(name)

@@ -1,10 +1,11 @@
 from abc import ABC, abstractmethod
 from torch.utils.data import Dataset
 
-"""
-    加载单个数据的基类
-"""
 class BaseDataset(Dataset, ABC):
+    """
+        加载单个数据的基类
+    """
+
     def __init__(self, data_dir, transform = None):
         self.data_dir = data_dir
         self.transform = transform

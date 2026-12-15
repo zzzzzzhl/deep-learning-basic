@@ -13,12 +13,18 @@ from utils import get_device
 from .evaluator import BaseEvaluator
 from .trainer import BaseTrainer
 from .tasks import ClassificationTask, SupervisedTask
+from .tasks.implementations.detection import DetectionTask
+"""
+—————————————————————————————————————————— 所有组装的基类 ————————————————————————————————————————
+"""
 
-"""
-    启动类，模型加载的全部封装
-"""
 class BaseExperiment(ABC):
-    """按配置组装训练组件，子类决定如何将模型和损失函数组合成任务。"""
+    """按配置组装训练组件，子类决定如何将模型和损失函数组合成任务。
+
+    启动类，模型加载的全部封装，
+
+    第一步先加载配置
+    """
 
     def __init__(self, config_path):
         self.config = load_config(config_path)
@@ -97,6 +103,9 @@ class BaseExperiment(ABC):
         self.trainer.fit(**self.fit_args)
         return self.trainer
 
+"""
+—————————————————————————————————————————— 监督模型的组装基类 ————————————————————————————————————————
+"""
 
 class SupervisedExperiment(BaseExperiment):
     """自动将唯一的模型和损失函数组装为监督学习任务。"""
@@ -112,9 +121,30 @@ class SupervisedExperiment(BaseExperiment):
         model, = self.models.values()
         return self.task_class(model, self.criterion, **kwargs)
 
+"""
+—————————————————————————————————————————— 分类任务的组装 ————————————————————————————————————————
+"""
 
 class ClassificationExperiment(SupervisedExperiment):
     task_class = ClassificationTask
 
     def build_task(self):
         return super().build_task(metrics=self.config.get("metrics"))
+
+"""
+—————————————————————————————————————————— 检测任务的组装 ————————————————————————————————————————
+"""
+
+class DetectionExperiment(SupervisedExperiment):
+    """目标检测实验基类。"""
+
+    task_class = DetectionTask
+
+    def build_task(self):
+        task = super().build_task()
+
+        task.encoder = getattr(
+            task.model, "encode_targets", None
+        )
+
+        return task

@@ -42,6 +42,11 @@ modules:
       negative_slope: 0.1
     pool: null
 
+losses:
+  YOLOv1Loss:
+    lambda_coord: 5
+    lambda_noobj: 0.5
+    
 classification_data: &classification
   batch_size: 64
   num_workers: 2
@@ -51,6 +56,9 @@ classification_data: &classification
   val_transform: null
   test_transform: null
   collate_fn: null
+
+detection_data:
+  collate_fn: DetectionCollate
 
 data_modules:
   mnist: *classification

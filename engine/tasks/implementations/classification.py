@@ -6,8 +6,8 @@ from ..base import SupervisedTask
 class ClassificationTask(SupervisedTask):
     """复用监督学习训练流程，独立评估时按配置统计分类指标。"""
 
-    def __init__(self, model, criterion, metrics=None):
-        super().__init__(model, criterion)
+    def __init__(self, model, criterion, metrics=None, encoder=None):
+        super().__init__(model, criterion, encoder=encoder)
         self.metric_configs = get_defaults("experiment")["metrics"] if metrics is None else metrics
 
     def on_test_start(self):
