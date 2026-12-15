@@ -98,14 +98,29 @@ data_module:
   batch_size: 4
   num_workers: 0
 
-  train_transform: &transforms
+  train_transform:
     - type: ToTensorAll
 
-    - type: DetectionResize
+    - &resize
+      type: DetectionResize
       size: 448
       mode: bilinear
 
-  val_transform: *transforms
+    - type: DetectionRandomScale
+      max_ratio: 0.2
+
+    - type: DetectionRandomTranslate
+      max_ratio: 0.2
+
+    - type: RandomExposure
+      max_factor: 1.5
+
+    - type: RandomSaturation
+      max_factor: 1.5
+
+  val_transform:
+    - type: ToTensorAll
+    - *resize
 
 optimizer:
   type: SGD
