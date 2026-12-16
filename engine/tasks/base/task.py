@@ -22,6 +22,18 @@ class BaseTask(nn.Module, ABC):
     def validation_step(self, batch):
         pass
 
+    def reset_metrics(self):
+        """
+            每轮验证开始前重置指标计数
+        """
+        pass
+
+    def compute_metrics(self):
+        """
+            验证结束后计算各项指标，默认返回空字典
+        """
+        return {}
+
     def on_test_start(self):
         pass
 

@@ -103,4 +103,11 @@ def yolov1_loss(predictions, targets, lambda_coord, lambda_noobj):
     )
     total_loss = coord_loss + conf_loss + class_loss
 
-    return total_loss / N
+    return {
+        "loss": total_loss / N,
+        "xy_loss": xy_loss.detach() / N,
+        "wh_loss": wh_loss.detach() / N,
+        "obj_loss": obj_loss.detach() / N,
+        "noobj_loss": noobj_loss.detach() / N,
+        "class_loss": class_loss.detach() / N
+    }

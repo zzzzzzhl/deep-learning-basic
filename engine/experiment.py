@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-
+from weights import load_weights
 # 导入项目组件，执行自定义注册装饰器。
 import datasets
 import models
@@ -31,6 +31,23 @@ class BaseExperiment(ABC):
         self.fit_args = self.config["trainer"].copy()
         self.device = get_device(self.fit_args.pop("device"))
 
+    def load_pretrained(self):
+        """
+            根据配置加载各个模型的预训练权重
+        """
+        pretrained = self.config.get("pretrained", {})
+
+        for name, config in pretrained.items():
+            model = self.models[name]
+            config = config.copy()
+
+            target = config.pop("target", None)
+
+            if target is not None:
+                model = model.get_submodule(target)
+
+            load_weights(model, **config)
+            
     def build_data(self):
         data_module = builder.build_data_module(self.config["data_module"])
         data_module.setup()
@@ -65,6 +82,7 @@ class BaseExperiment(ABC):
             scheduler=self.scheduler,
             device=self.device,
             callbacks=self.callbacks,
+            config=self.config,
         )
 
     def _prepare_task(self):
@@ -93,6 +111,7 @@ class BaseExperiment(ABC):
 
     def run(self):
         self._prepare_task()
+        self.load_pretrained()
         self.train_loader = self.data_module.train_dataloader()
         self.val_loader = self.data_module.val_dataloader()
         self.optimizer = self.build_optimizer()
@@ -141,7 +160,13 @@ class DetectionExperiment(SupervisedExperiment):
     task_class = DetectionTask
 
     def build_task(self):
-        task = super().build_task()
+        metrics = builder.build_metrics(self.config.get("metrics") or [])
+
+        task = super().build_task(
+            postprocess_config = self.config["postprocess"],
+            match_iou_threshold = self.config["match_iou_threshold"],
+            metrics = metrics
+        )
 
         task.encoder = getattr(
             task.model, "encode_targets", None

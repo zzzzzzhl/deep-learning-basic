@@ -1,3 +1,11 @@
+pretrained:
+  yolov1:
+    path: experiments/yolo/yolov1/pretrained/best.pt
+    target: backbone
+    key: task
+    prefix: "model.backbone."
+    match_mode: order
+
 models:
   yolov1:
     type: yolov1
@@ -7,6 +15,7 @@ models:
 
       stem:
         type: ConvBlock
+        norm: BatchNorm2d
         in_channels: 3
         out_channels: 64
         kernel_size: 7
@@ -19,6 +28,7 @@ models:
 
       backbone:
         - type: ConvBlock
+          norm: BatchNorm2d
           out_channels: 192
           activation: *leaky
           pool: true
@@ -26,6 +36,7 @@ models:
         # 第三阶段
         - &conv1
           type: ConvBlock
+          norm: BatchNorm2d
           out_channels: 128
           kernel_size: 1
           padding: 0
@@ -33,6 +44,7 @@ models:
 
         - &conv3
           type: ConvBlock
+          norm: BatchNorm2d
           out_channels: 256
           activation: *leaky
 
@@ -76,14 +88,17 @@ models:
 
         - *c512_1
         - *c1024
-        - *c1024
 
-        - <<: *c1024
+        - &tail
+          <<: *c1024
+          norm: null
+
+        - <<: *tail
           stride: 2
 
         # 第六阶段
-        - *c1024
-        - *c1024
+        - *tail
+        - *tail
 
     head:
       type: YOLOv1Head
@@ -95,7 +110,9 @@ loss:
 data_module:
   type: voc
   data_dir: datasets/data/voc2007
-  batch_size: 4
+  # 当前只有 VOC2007 trainval，独立评估使用验证集
+  test_split: val
+  batch_size: 32
   num_workers: 0
 
   train_transform:
@@ -129,4 +146,25 @@ optimizer:
   weight_decay: 0.0005
 
 trainer:
-  epochs: 30
+  epochs: 300
+  val_interval: 5
+
+metrics:
+  - type: DetectionPrecision
+    name: precision
+
+  - type: DetectionRecall
+    name: recall
+
+  - type: DetectionF1
+    name: f1
+
+  - type: DetectionMAP50
+    name: map50
+
+callbacks:
+  - type: logger
+    plot: true
+
+  - type: feature_map
+    image_indices: [0, 5, 10]

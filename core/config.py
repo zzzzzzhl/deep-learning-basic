@@ -93,6 +93,7 @@ def _load_callbacks(items, directory):
     path_keys = {
         "logger": "log_file",
         "checkpoint": "save_dir",
+        "feature_map": "save_dir",
     }
 
     result = []
@@ -121,3 +122,48 @@ def load_config(config_path):
     callbacks = config.get("callbacks")
     config["callbacks"] = _load_callbacks(callbacks, path.parent)
     return config
+
+
+"""
+—————————————————————————————————————————— 运行配置记录 ————————————————————————————————————————
+"""
+
+def _expand_module_defaults(value):
+    """
+        展开模型中各个网络块的默认参数，只处理用于记录日志的配置副本
+    """
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _expand_module_defaults(item)
+
+    elif isinstance(value, dict):
+        if value.get("type") in _DEFAULTS["modules"]:
+            value = component_config("modules", value)
+
+        for key, item in value.items():
+            value[key] = _expand_module_defaults(item)
+
+    return value
+
+
+def get_run_config(config):
+    """
+        补齐构建组件时才读取的默认参数，不改变模型构建过程
+    """
+    result = deepcopy(config)
+    groups = {
+        "data_module": "data_modules",
+        "optimizer": "optimizers",
+        "scheduler": "schedulers",
+        "loss": "losses"
+    }
+
+    for key, group in groups.items():
+        if result.get(key) is not None:
+            result[key] = component_config(group, result[key])
+
+    for name, model in result.get("models", {}).items():
+        model = component_config("models", model)
+        result["models"][name] = _expand_module_defaults(model)
+
+    return result

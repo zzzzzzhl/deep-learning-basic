@@ -3,6 +3,7 @@
 """
 
 import torch
+from torchvision.ops import batched_nms
 
 """
 —————————————————————————————————————————— yolo计算相关 ————————————————————————————————————————
@@ -119,3 +120,164 @@ def yolov1_encoder(targets, image_size, grid_size, num_classes):
 
     return encoded
 
+def yolov1_decoder(predictions, num_classes):
+    """
+        将YOLOv1预测结果转换为边界框和类别得分
+    """
+    N = predictions.size(0)
+    S = predictions.size(1)
+    C = num_classes
+
+    pred_classes = predictions[..., :C]
+    pred_boxes = predictions[..., C:].reshape(N, S, S, -1, 5)
+
+    pred_xywh = pred_boxes[..., :4]
+    pred_conf = pred_boxes[..., 4:5]
+
+    boxes = grid_to_image(pred_xywh)
+    boxes = xywh_to_xyxy(boxes)
+
+    scores = pred_classes.unsqueeze(-2) * pred_conf
+
+    boxes = boxes.reshape(N, -1, 4)
+    scores = scores.reshape(N, -1, C)
+
+    return boxes, scores
+
+def filter_boxes(boxes, scores, threshold = 0.5):
+    """
+        根据检测得分过滤单张图片的候选框
+        boxes：边界框坐标
+        scores：各类别检测得分
+        threshold：检测得分阈值。None 表示为 AP 保留所有类别的候选得分
+    """
+    if threshold is None:
+        box_indices, labels = torch.where(torch.isfinite(scores))
+        return boxes[box_indices], scores[box_indices, labels], labels
+
+    confidences, labels = scores.max(dim = -1)
+
+    mask = confidences >= threshold
+
+    boxes = boxes[mask]
+    confidences = confidences[mask]
+    labels = labels[mask]
+
+    return boxes, confidences, labels
+
+def non_max_suppression(boxes, confidences, labels, iou_threshold = 0.5):
+    """
+        按类别进行非极大值抑制
+        boxes：边界框坐标
+        confidences：检测得分
+        labels：类别标签
+        iou_threshold：重叠度阈值
+    """
+    keep = batched_nms(
+        boxes,
+        confidences,
+        labels,
+        iou_threshold
+    )
+
+    return boxes[keep], confidences[keep], labels[keep]
+
+def detection_postprocess(boxes, scores, threshold, iou_threshold):
+    """
+        对一个批次的检测结果进行后处理
+    """
+    results = []
+
+    for image_boxes, image_scores in zip(boxes, scores, strict = True):
+        # 归一化坐标限制在图片内，排除宽高无效的框
+        image_boxes = image_boxes.clamp(0, 1)
+        valid = (image_boxes[:, 2:] > image_boxes[:, :2]).all(dim = 1)
+        image_boxes = image_boxes[valid]
+        image_scores = image_scores[valid]
+
+        # 得分过滤
+        image_boxes, confidences, labels = filter_boxes(
+            image_boxes, image_scores, threshold
+        )
+
+        # 非极大值抑制
+        image_boxes, confidences, labels = non_max_suppression(
+            image_boxes, confidences, labels, iou_threshold
+        )
+
+        results.append({
+            "boxes": image_boxes,
+            "scores": confidences,
+            "labels": labels
+        })
+
+    return results
+
+def normalize_boxes(boxes, image_size):
+    """
+        将像素坐标转换为归一化坐标
+        boxes：边界框坐标，格式为xyxy
+        image_size：图片的高度和宽度
+    """
+    height, width = image_size
+
+    scale = boxes.new_tensor([
+        width, height, width, height
+    ])
+
+    return boxes / scale
+
+def pairwise_iou(pred_boxes, target_boxes):
+    """
+        计算每个预测框与每个真实框之间的IoU
+        pred_boxes：[N, 4]
+        target_boxes：[M, 4]
+    """
+    pred_boxes = pred_boxes.unsqueeze(1)
+    target_boxes = target_boxes.unsqueeze(0)
+
+    # 匹配时保留恰好等于阈值的 IoU，零面积框按 0 处理
+    return box_iou(pred_boxes, target_boxes, eps = 0).nan_to_num(nan = 0.0)
+
+def match_boxes(prediction, target, iou_threshold = 0.5):
+    """
+        匹配单张图片的预测框和真实框
+        两者必须使用相同的坐标格式和尺度
+    """
+    pred_boxes = prediction["boxes"]
+    pred_labels = prediction["labels"]
+    scores = prediction["scores"]
+
+    target_boxes = target["boxes"]
+    target_labels = target["labels"]
+
+    device = pred_boxes.device
+
+    correct = torch.zeros(len(pred_boxes), dtype = torch.bool, device = device)
+    matched = torch.zeros(len(target_boxes), dtype = torch.bool, device = device)
+
+    if len(target_boxes) == 0 or len(pred_boxes) == 0:
+        return correct
+
+    ious = pairwise_iou(pred_boxes, target_boxes)
+
+    # 先排除不可能匹配的候选框，保留其误检标记
+    same_class = pred_labels.unsqueeze(1) == target_labels.unsqueeze(0)
+    candidates = same_class & (ious >= iou_threshold)
+    indices = torch.where(candidates.any(dim = 1))[0]
+    indices = indices[scores[indices].argsort(descending = True, stable = True)]
+
+    for index in indices:
+        valid = candidates[index] & ~matched
+
+        if not valid.any():
+            continue
+
+        current_ious = ious[index].masked_fill(~valid, -1)
+        best_iou, best_index = current_ious.max(dim = 0)
+
+        if best_iou >= iou_threshold:
+            correct[index] = True
+            matched[best_index] = True
+
+    return correct

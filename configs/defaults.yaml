@@ -9,6 +9,11 @@ experiment:
   callbacks:
     - type: logger
     - type: checkpoint
+  postprocess:
+    threshold: 0.5
+    iou_threshold: 0.5
+  # 预测框与真实框匹配所需的最小 IoU
+  match_iou_threshold: 0.5
 
 # 按注册器和组件名分组，避免不同注册器中的同名组件相互影响。
 modules:
@@ -57,12 +62,14 @@ classification_data: &classification
   test_transform: null
   collate_fn: null
 
-detection_data:
+detection_data: &detection
   collate_fn: DetectionCollate
+  test_split: test
 
 data_modules:
   mnist: *classification
   cifar10: *classification
+  voc: *detection
 
 optimizers:
   Adam:
@@ -71,8 +78,18 @@ optimizers:
 callbacks:
   logger:
     log_file: outputs/train.log
+    plot: false
   checkpoint:
     save_dir: outputs/checkpoints
     interval: 0
     save_best: false
     save_last: true
+
+  feature_map:
+    save_dir: outputs/features
+    interval: 1
+    image_indices: [0]
+    # all 采集叶子层，block 采集完整网络块，custom 使用 layer_names
+    layers: block
+    layer_names: []
+    max_channels: null

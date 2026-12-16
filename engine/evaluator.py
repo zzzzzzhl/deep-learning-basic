@@ -1,5 +1,5 @@
 import torch
-
+from weights import load_checkpoint
 from utils import move_to_device
 
 class BaseEvaluator:
@@ -12,9 +12,9 @@ class BaseEvaluator:
         self.device = device
 
     def load_checkpoint(self, path):
-        checkpoint = torch.load(path, map_location=self.device)
+        checkpoint = load_checkpoint(path, self.device)
         self.task.load_state_dict(checkpoint["task"])
-
+        
     @torch.inference_mode()
     def evaluate(self, dataloader):
         self.task.eval()

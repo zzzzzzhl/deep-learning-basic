@@ -1,6 +1,7 @@
 from torch import nn
 from core import MODELS, builder
 from utils.ops import yolov1_encoder
+from utils.ops import yolov1_encoder, yolov1_decoder
 
 @MODELS.register("yolov1")
 class YOLOv1(nn.Module):
@@ -27,4 +28,13 @@ class YOLOv1(nn.Module):
             image_size,
             grid_size=self.head.grid_size,
             num_classes=self.head.num_classes
+        )
+    
+    def decode(self, predictions):
+        """
+            将模型预测结果解码为边界框和类别得分
+        """
+        return yolov1_decoder(
+            predictions,
+            num_classes = self.head.num_classes
         )

@@ -21,10 +21,14 @@ class SupervisedTask(BaseTask):
             targets = self.encoder(targets, image_size)
 
         predictions = self(inputs)
-        return self.criterion(predictions, targets)
+        loss = self.criterion(predictions, targets)
+
+        return loss, predictions
 
     def training_step(self, batch):
-        return self._shared_step(batch)
+        loss, _ = self._shared_step(batch)
+        return loss
 
     def validation_step(self, batch):
-        return self._shared_step(batch)
+        loss, _ = self._shared_step(batch)
+        return loss
