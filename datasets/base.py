@@ -26,3 +26,19 @@ class BaseDataset(Dataset, ABC):
             sample = self.transform(sample)
 
         return sample
+
+
+class TransformedDataset(BaseDataset):
+    """
+        为划分后的子集设置独立的预处理，不复制或修改原始数据集
+    """
+
+    def __init__(self, dataset, transform = None):
+        super().__init__(data_dir = None, transform = transform)
+        self.dataset = dataset
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def load_sample(self, index):
+        return self.dataset[index]

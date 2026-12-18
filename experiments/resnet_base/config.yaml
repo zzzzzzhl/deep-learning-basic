@@ -1,3 +1,6 @@
+# train 只训练，eval 只评测，train_eval 训练后评测
+run_mode: train
+
 # Resnet18
 models:
   resnet:
@@ -24,9 +27,22 @@ models:
         type: AdaptiveAvgPool2d
         output_size: 1
 
-data_module:
-  type: cifar10
-  data_dir: datasets/data/cifar10
+data_manager:
+  image_only: true
+
+  train_datasets:
+    - type: cifar10
+      data_dir: datasets/data/cifar10
+      train: true
+
+  splitter:
+    type: RandomSplit
+    val_size: 5000
+
+  test_datasets:
+    - type: cifar10
+      data_dir: datasets/data/cifar10
+      train: false
 
   train_transform:
     - type: RandomCrop
@@ -39,11 +55,6 @@ data_module:
       std: [0.2470, 0.2435, 0.2616]
 
   val_transform:
-    - type: Normalize
-      mean: [0.4914, 0.4822, 0.4465]
-      std: [0.2470, 0.2435, 0.2616]
-
-  test_transform:
     - type: Normalize
       mean: [0.4914, 0.4822, 0.4465]
       std: [0.2470, 0.2435, 0.2616]
@@ -61,3 +72,6 @@ optimizer:
 
 trainer:
   epochs: 30
+
+evaluator:
+  checkpoint_path: experiments/resnet_base/outputs/checkpoints/last.pt

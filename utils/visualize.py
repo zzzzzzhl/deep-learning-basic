@@ -2,7 +2,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 import math
-from torchvision.utils import save_image
+import torch
+from torchvision.utils import save_image, draw_bounding_boxes
 
 """
 —————————————————————————————————————————— 可视化相关组件，所有可视化相关都可以在这里找到 ————————————————————————————————————————
@@ -42,22 +43,17 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
         save_path：整张图的保存路径
         xlabel：共用的横坐标名称
     """
-    if not rows:
-        return
-
-    save_path = Path(save_path)
-    save_path.parent.mkdir(parents = True, exist_ok = True)
-
     # 所有行共用同一套列，缺少的子图留空
     columns = {}
     for groups in rows.values():
         for title in groups:
-            if title not in columns:
-                columns[title] = len(columns)
+            columns.setdefault(title, len(columns))
 
     if not columns:
         return
 
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents = True, exist_ok = True)
     size = (5 * len(columns), 5 * len(rows))
     figure = plt.figure(figsize = size, constrained_layout = True)
     grid = figure.add_gridspec(len(rows), len(columns))
@@ -81,6 +77,17 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
     finally:
         plt.close(figure)
 
+def plot_feature_maps(image, features, save_path):
+    """
+        保存一张输入图和对应的各层特征图，features 按层名称组织
+    """
+    directory = Path(save_path)
+    directory.mkdir(parents = True, exist_ok = True)
+    save_image(image, directory / "original.png")
+    for index, (name, output) in enumerate(features.items()):
+        plot_feature_map(output, directory / f"layer_{index:02d}_{name}.png")
+
+
 def plot_feature_map(features, save_path, max_channels = None):
     """
         绘制单张图片的空间特征图，跳过全连接层等输出的向量
@@ -90,8 +97,7 @@ def plot_feature_map(features, save_path, max_channels = None):
     if features is None or features.ndim != 3:
         return
 
-    if max_channels is not None:
-        features = features[:max_channels]
+    features = features[:max_channels]
 
     channels = features.size(0)
     features = features.unsqueeze(1)
@@ -108,6 +114,55 @@ def plot_feature_map(features, save_path, max_channels = None):
         normalize = True,
         scale_each = True
     )
+
+def plot_detection(image, target, prediction, classes, save_path):
+    """
+        绘制真实标签和预测结果的对比图
+        image：输入图片 [C, H, W]
+        target：真实标签
+        prediction：预测结果
+        classes：类别名称列表
+        save_path：图片保存路径
+    """
+
+    height, width = image.shape[-2:]
+
+    # 真实框
+    target_boxes = target["boxes"]
+    target_labels = []
+
+    for label in target["labels"]:
+        target_labels.append(classes[label.item()])
+
+    # 预测框转换为像素坐标
+    pred_boxes = prediction["boxes"]
+    scale = pred_boxes.new_tensor([width, height, width, height])
+    pred_boxes = pred_boxes * scale
+
+    # 预测类别和置信度
+    pred_labels = []
+
+    for label, score in zip(prediction["labels"], prediction["scores"]):
+        name = classes[label.item()]
+        pred_labels.append(f"{name} {score.item():.2f}")
+
+    # 分别绘制真实框和预测框
+    target_image = _draw_boxes(
+        image, target_boxes, target_labels, color = "green"
+    )
+
+    pred_image = _draw_boxes(
+        image, pred_boxes, pred_labels, color = "red"
+    )
+
+    # 左右拼接
+    result = torch.cat([target_image, pred_image], dim = 2)
+
+    # 保存图片
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents = True, exist_ok = True)
+
+    save_image(result, save_path)
 
 """
 —————————————————————————————————————————— 内部绘图函数 ————————————————————————————————————————
@@ -137,3 +192,29 @@ def _draw_curves(axis, curves):
     if len(curves) > 1:
         axis.legend(fontsize = 9, framealpha = 0.9)
 
+def _draw_boxes(image, boxes, labels, color = "green"):
+    """
+        这个用于画目标检测的框
+        在图片上绘制边界框
+        image：图片 [C, H, W]，取值范围为 0 到 1
+        boxes：像素坐标 [N, 4]，格式为 xyxy
+        labels：每个框显示的文本
+        color：边界框颜色
+    """
+
+    image = image.detach().cpu()
+    if len(boxes) == 0:
+        return image.clamp(0, 1)
+    boxes = boxes.detach().cpu()
+
+    image = (image.clamp(0, 1) * 255).byte()
+
+    image = draw_bounding_boxes(
+        image,
+        boxes,
+        labels = labels,
+        colors = color,
+        width = 2
+    )
+
+    return image.float() / 255

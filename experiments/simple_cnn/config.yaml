@@ -1,3 +1,6 @@
+# train 只训练，eval 只评测，train_eval 训练后评测
+run_mode: train
+
 # 2层卷积以及一层全连接层
 models:
   # 模型的名称可以自定义
@@ -19,9 +22,22 @@ models:
       in_features: 1568
       num_classes: 10
 
-data_module:
-  type: mnist
-  data_dir: datasets/data/mnist
+data_manager:
+  image_only: true
+
+  train_datasets:
+    - type: mnist
+      data_dir: datasets/data/mnist
+      train: true
+
+  splitter:
+    type: RandomSplit
+    val_size: 5000
+
+  test_datasets:
+    - type: mnist
+      data_dir: datasets/data/mnist
+      train: false
 
 loss:
   type: CrossEntropyLoss
@@ -31,3 +47,6 @@ optimizer:
 
 trainer:
   epochs: 10
+
+evaluator:
+  checkpoint_path: experiments/simple_cnn/outputs/checkpoints/last.pt

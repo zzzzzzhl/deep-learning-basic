@@ -1,84 +1,53 @@
+import logging
 from pathlib import Path
-from time import perf_counter
 
-from core import CALLBACKS, Callback
-from utils import get_logger, plot_curve_grid
-from utils.logger import log_run_config
+import yaml
+from core import ConfigManager
 
-@CALLBACKS.register("logger")
-class LoggerCallback(Callback):
+
+def log_run_config(logger, config, device, checkpoint_path = None):
     """
-        日志回调通用实现，开始结束和epoch结束都会打印
+        将本次实验配置写入日志文件，终端只显示实际设备和评估权重
     """
+    logger.info(f"运行设备：{device}")
+    if checkpoint_path is not None:
+        logger.info(f"评估权重：{Path(checkpoint_path).resolve()}")
 
-    def __init__(self, log_file, plot):
-        self.logger = get_logger(log_file = log_file)
-        self.plot = plot
-        self.plot_dir = Path(log_file).parent / "curves"
+    if config is not None:
+        config = ConfigManager.get_run_config(config)
+        content = yaml.safe_dump(config, allow_unicode = True, sort_keys = False)
+        logger.info("本次运行配置：\n%s", content.rstrip(), extra = {"file_only": True})
 
-    def on_train_begin(self, trainer):
-        self.train_history = {}
-        self.val_history = {}
-        self.metric_history = {}
-        self.start_time = perf_counter()
-        self.logger.info("开始训练")
-        log_run_config(self.logger, trainer.config, trainer.device)
 
-    def on_epoch_end(self, trainer):
-        message = f"Epoch {trainer.epoch}"
-        message += f" Train Loss: {trainer.train_loss:.4f}"
+def get_logger(name = "train", log_file = None):
+    # 不同任务使用独立的文件处理器。
+    """
+        全局对象的日志
+    """
+    if log_file:
+        name = f"{name}.{Path(log_file).resolve()}"
+    logger = logging.getLogger(name)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
 
-        self._record_history(self.train_history, trainer.epoch, trainer.train_losses)
+    if logger.handlers:
+        return logger
 
-        if trainer.val_epoch == trainer.epoch and trainer.val_loss is not None:
-            message += f" Val Loss: {trainer.val_loss:.4f}"
-            self._record_history(self.val_history, trainer.epoch, trainer.val_losses)
-            self._record_history(self.metric_history, trainer.epoch, trainer.val_metrics)
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(message)s"
+    )
 
-            for name, value in trainer.val_metrics.items():
-                message += f" {name}: {value:.4f}"
+    # 控制台输出
+    console = logging.StreamHandler()
+    console.setFormatter(formatter)
+    logger.addHandler(console)
 
-        self.logger.info(message)
+    # 文件输出
+    if log_file:
+        console.addFilter(lambda record: not getattr(record, "file_only", False))
+        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+        file = logging.FileHandler(log_file, encoding="utf-8")
+        file.setFormatter(formatter)
+        logger.addHandler(file)
 
-    def on_train_end(self, trainer):
-        elapsed = int(perf_counter() - self.start_time)
-        hours, remainder = divmod(elapsed, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        self.logger.info(f"训练结束，总耗时 {hours}小时{minutes}分{seconds}秒")
-        if self.plot and self.train_history:
-            rows = {}
-            rows["Training"] = self._group_curves(self.train_history)
-            if self.val_history:
-                rows["Validation"] = self._group_curves(self.val_history)
-                if self.metric_history:
-                    rows["Validation"]["Metrics"] = self.metric_history
-
-            save_path = self.plot_dir / "history.png"
-            plot_curve_grid(rows, save_path)
-            self.logger.info(f"训练曲线已保存到 {save_path}")
-
-    def _record_history(self, history, epoch, values):
-        """
-            按实际轮次记录各项损失或指标
-        """
-        for name, value in values.items():
-            if name not in history:
-                history[name] = {}
-
-            history[name][epoch] = value
-
-    def _group_curves(self, history):
-        """
-            总损失和各项子损失分开绘制，避免数值较小的曲线挤在一起
-        """
-        groups = {}
-        components = {}
-        for name, values in history.items():
-            if name == "loss":
-                groups["Total loss"] = {name: values}
-            else:
-                components[name] = values
-
-        if components:
-            groups["Loss components"] = components
-        return groups
+    return logger

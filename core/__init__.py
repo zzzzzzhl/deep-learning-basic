@@ -1,6 +1,6 @@
 from . import builder
-from .callback import Callback
-from .config import get_defaults, load_config, merge_config
+from .config import ConfigManager, get_defaults, load_config, merge_config
+from .manager import BaseManager
 from .register import (
     Registry,
     MODULES,
@@ -10,18 +10,20 @@ from .register import (
     METRICS,
     MODELS,
     DATASETS,
-    DATA_MODULES,
+    SPLITTERS,
     COLLATES,
     LOSSES,
     TRANSFORMS,
     CALLBACKS,
+    RENDERERS,
     OPTIMIZERS,
     SCHEDULERS,
 )
 
 __all__ = [
     "builder",
-    "Callback",
+    "BaseManager",
+    "ConfigManager",
     "get_defaults",
     "load_config",
     "merge_config",
@@ -33,11 +35,12 @@ __all__ = [
     "METRICS",
     "MODELS",
     "DATASETS",
-    "DATA_MODULES",
+    "SPLITTERS",
     "COLLATES",
     "LOSSES",
     "TRANSFORMS",
     "CALLBACKS",
+    "RENDERERS",
     "OPTIMIZERS",
     "SCHEDULERS",
 ]

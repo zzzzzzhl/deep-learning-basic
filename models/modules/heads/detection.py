@@ -1,25 +1,18 @@
 """集中定义模型的目标检测头。"""
 
 from torch import nn
-from core import MODULES, get_defaults
+from core import MODULES
 from core.builder import build_activation, build_pooling
 
 
-_defaults = get_defaults("modules", "YOLOv1Head")
 @MODULES.register("YOLOv1Head")
 class YOLOv1Head(nn.Module):
     """
         yolov1的检测头
     """
 
-    def __init__(self, in_channels, num_classes,
-                    feature_size = _defaults["feature_size"],
-                    grid_size=_defaults["grid_size"],
-                    boxes_per_cell=_defaults["boxes_per_cell"],
-                    hidden_dim=_defaults["hidden_dim"],
-                    dropout=_defaults["dropout"],
-                    activation=_defaults["activation"],
-                    pool=_defaults["pool"]):
+    def __init__(self, in_channels, num_classes, feature_size, grid_size,
+                 boxes_per_cell, hidden_dim, dropout, activation, pool):
         super().__init__()
 
         self.feature_size = feature_size

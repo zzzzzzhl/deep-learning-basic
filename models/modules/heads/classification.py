@@ -1,8 +1,7 @@
 from torch import nn
-from core import MODULES, get_defaults
+from core import MODULES
 from core.builder import build_pooling
 
-_defaults = get_defaults("modules", "ClassificationHead")
 
 @MODULES.register("ClassificationHead")
 class ClassificationHead(nn.Module):
@@ -14,8 +13,7 @@ class ClassificationHead(nn.Module):
         随机丢弃
     """
 
-    def __init__(self, in_features, num_classes,
-                 pool=_defaults["pool"], dropout=_defaults["dropout"]):
+    def __init__(self, in_features, num_classes, pool, dropout):
         super().__init__()
 
         layers = []
