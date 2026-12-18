@@ -45,3 +45,5 @@ outputs/
 **/check_training_captions.py
 **/compare_timesteps.py
 **/sample.py
+
+!/experiments/yolo/yolov1/doc/**
