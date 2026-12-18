@@ -34,7 +34,8 @@ outputs/
 *.jpg
 *.jpeg
 *.png
-!/docs/images/ModelForge.png
+!/docs/images/Orbis.png
+!/docs/images/Orbis-Overview.png
 *.npy
 *.npz
 # Test / diagnostic scripts excluded from this source-only branch
