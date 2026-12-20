@@ -1,4 +1,6 @@
 from contextlib import ExitStack, contextmanager
+from functools import partial
+from inspect import signature
 from pathlib import Path
 
 import torch
@@ -47,11 +49,6 @@ class Hook:
         self.event = event
         self.enabled = True
         self.handles = {}
-
-    @property
-    def handle(self):
-        """单层注册时返回原有的钩子句柄。"""
-        return self.handles.get(None)
 
     def register(self, module):
         if self.handles:
@@ -165,9 +162,6 @@ class HookManager(BaseManager):
             for name in self.hooks:
                 stack.callback(self.remove, name)
 
-    def remove_all(self):
-        self.clear()
-
     @contextmanager
     def session(self, stage = None):
         """
@@ -187,15 +181,14 @@ class HookManager(BaseManager):
 
 class FeatureHook(Hook):
     """
-        用于展示某一层的输出，可挂载任意层
+        采集网络层的张量输出，指定批内位置时只选择样本，保留其余维度
     """
 
-    def __init__(self, module = None, positions = None, max_channels = None, enabled = True):
+    def __init__(self, module = None, positions = None, *, enabled = True):
         super().__init__(self._hook)
         self.output = None
         self.enabled = enabled
         self.positions = positions
-        self.max_channels = max_channels
         self.layer_names = {}
         if module is not None:
             self.register(module)
@@ -231,10 +224,8 @@ class FeatureHook(Hook):
         if not torch.is_tensor(output):
             return
         output = output.detach()
-        if self.positions is not None:
-            if output.ndim != 4:
-                return
-            output = output[list(self.positions), :self.max_channels]
+        if self.positions is not None and output.ndim > 0:
+            output = output[list(self.positions)]
         output = output.to("cpu", copy = True)
         if self.layer_names:
             if self.output is None:
@@ -269,7 +260,7 @@ def _find_blocks(module, blocks, name = ""):
 
 
 def register_feature_hooks(model, layers = "block", layer_names = None,
-                           positions = None, max_channels = None, enabled = True):
+                           positions = None, *, enabled = True):
     """
         为模型指定层注册钩子
         model：需要观察的模型
@@ -277,11 +268,6 @@ def register_feature_hooks(model, layers = "block", layer_names = None,
         layer_names：custom 模式下的层名称列表
     """
     modules = {}
-
-    # 兼容直接通过 layers 传入层名称列表
-    if isinstance(layers, (list, tuple)):
-        layer_names = layers
-        layers = "custom"
 
     if isinstance(model, dict):
         modules = model
@@ -307,7 +293,7 @@ def register_feature_hooks(model, layers = "block", layer_names = None,
     hooks = {}
     try:
         for name, module in modules.items():
-            hooks[name] = FeatureHook(module, positions, max_channels, enabled)
+            hooks[name] = FeatureHook(module, positions, enabled = enabled)
     except Exception:
         remove_feature_hooks(hooks)
         raise
@@ -328,10 +314,9 @@ class FeatureHookGroup:
         一个特征图配置对应一组网络层，按采集顺序读取每个样本的特征
     """
 
-    def __init__(self, layers, layer_names, max_channels):
+    def __init__(self, layers, layer_names):
         self.layers = layers
         self.layer_names = layer_names
-        self.max_channels = max_channels
         self.hooks = {}
 
     def register(self, model):
@@ -339,8 +324,7 @@ class FeatureHookGroup:
             raise ValueError("同一组特征钩子不能重复挂载")
 
         self.hooks = register_feature_hooks(
-            model, self.layers, self.layer_names,
-            max_channels = self.max_channels, enabled = False
+            model, self.layers, self.layer_names, enabled = False
         )
 
     def enable(self, positions = None):
@@ -356,8 +340,10 @@ class FeatureHookGroup:
     def get_features(self, offset):
         features = {}
         for layer, hook in self.hooks.items():
-            if hook.output is not None:
-                features[layer] = hook.output[offset]
+            output = hook.output
+            if output is not None:
+                # 标量属于整个批次，没有可索引的样本维度
+                features[layer] = output[offset] if output.ndim else output
         return features
 
     def remove(self):
@@ -371,9 +357,13 @@ class FeatureMapHook(FeatureHookGroup):
     """
 
     def __init__(self, config, renderer = plot_feature_maps):
-        if config.get("max_channels") is not None and config["max_channels"] <= 0:
-            raise ValueError("max_channels 必须为正整数或 null")
-        super().__init__(config["layers"], config["layer_names"], config["max_channels"])
+        super().__init__(config["layers"], config["layer_names"])
+        max_channels = config.get("max_channels")
+        if max_channels is not None:
+            if type(max_channels) is not int or max_channels <= 0:
+                raise ValueError("max_channels 必须为正整数或 null")
+            if "max_channels" in signature(renderer).parameters:
+                renderer = partial(renderer, max_channels = max_channels)
         self.sample_config = config
         self.model_name = config.get("model")
         self.renderer = renderer

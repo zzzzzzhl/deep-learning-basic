@@ -1,38 +1,28 @@
 from contextlib import contextmanager
 
 from callbacks import CallbackManager
-from datasets import SamplePlan
 from utils import get_device, move_to_device
+from .samples import SamplePlan
 
 
 class BaseRunner:
     """
-        训练和评测共用的任务、设备、回调和权重加载逻辑
+        训练和评测共用的任务、设备、回调和样本调度逻辑
     """
 
-    def __init__(self, task, device, callbacks = None,
-                 callback_manager = None):
+    def __init__(self, task, device, data_manager, *, callback_manager = None):
         if callback_manager is None:
-            callback_manager = CallbackManager(callbacks)
-        elif callbacks is not None:
-            raise ValueError("callbacks 和 callback_manager 只需传入一个")
+            callback_manager = CallbackManager()
 
         self.device = get_device(device)
         self.task = task
+        self.data_manager = data_manager
         self.callback_manager = callback_manager
         self.epoch = None
         self.raw_batch = None
         self.batch = None
         self.sample_plan = SamplePlan({})
         self.samples = {}
-
-    @property
-    def callbacks(self):
-        return self.callback_manager.callbacks
-
-    @callbacks.setter
-    def callbacks(self, callbacks):
-        self.callback_manager.callbacks = callbacks
 
     def _move_batch(self, batch):
         return move_to_device(batch, self.device)
@@ -44,7 +34,7 @@ class BaseRunner:
         """
         with self.task.session(stage), self.callback_manager.session(self):
             configs = self.task.sample_configs
-            for callback in self.callbacks:
+            for callback in self.callback_manager.callbacks:
                 configs.update(getattr(callback, "sample_configs", {}))
 
             previous_plan = self.sample_plan

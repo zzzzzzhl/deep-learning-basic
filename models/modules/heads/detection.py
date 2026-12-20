@@ -11,6 +11,19 @@ class YOLOv1Head(nn.Module):
         yolov1的检测头
     """
 
+    default_config = {
+        "feature_size": 7,
+        "grid_size": 7,
+        "boxes_per_cell": 2,
+        "hidden_dim": 4096,
+        "dropout": 0.5,
+        "activation": {
+            "type": "LeakyReLU",
+            "negative_slope": 0.1
+        },
+        "pool": None
+    }
+
     def __init__(self, in_channels, num_classes, feature_size, grid_size,
                  boxes_per_cell, hidden_dim, dropout, activation, pool):
         super().__init__()

@@ -15,7 +15,7 @@ def load_checkpoint(path, device = "cpu"):
 
 
 def load_weights(model, path, strict = True, key = None, prefix = None,
-                 layers = None, auto_match = False, match_mode = None):
+                 layers = None, match_mode = None):
     """
         加载模型预训练权重
         model：需要加载权重的模型或模块
@@ -24,12 +24,8 @@ def load_weights(model, path, strict = True, key = None, prefix = None,
         key：权重所在的字典键名
         prefix：需要提取并移除的参数名前缀
         layers：手动配置源层到目标层的映射关系
-        auto_match：兼容原有配置，开启时默认按形状匹配
         match_mode：指定自动匹配方式，order 按顺序，shape 按形状
     """
-    if auto_match and match_mode is None:
-        match_mode = "shape"
-
     if match_mode is not None and layers is not None:
         raise ValueError("自动匹配和手动映射不能同时启用")
 

@@ -1,50 +1,51 @@
-from torch import nn
+from core import MODULES
+from core.builder import merge_component_config
+from ..blocks import SequentialBlock
 
-from core import MODULES, builder
 
+"""
+—————————————————————————————————————————— 残差主干网络 ————————————————————————————————————————
+"""
 
 @MODULES.register("ResNetBackbone")
-class ResNetBackbone(nn.Module):
-    """提取残差网络最后一个阶段的特征图。"""
+class ResNetBackbone(SequentialBlock):
+    """
+        接收输入层输出的特征图，依次执行各个残差阶段
+        in_channels：第一个残差块的输入通道数
+        block：残差块配置
+        channels：各阶段的输出通道数
+        repeats：各阶段的残差块数量
+        strides：各阶段第一个残差块的步长
+        layers：按 stage1、block1 等名称覆盖预设
+    """
 
-    def __init__(self, stem, backbone):
-        super().__init__()
-        self.stem = builder.build_module(stem)
-        self.backbone, self.out_channels = self._make_backbone(
-            stem["out_channels"], **backbone
-        )
+    default_config = {
+        "layers": {}
+    }
 
-    def _make_backbone(self, in_channels, block, channels, layers, strides):
+    def __init__(self, in_channels, block, channels, strides, layers, repeats):
         if isinstance(block, str):
             block = {"type": block}
         else:
             block = block.copy()
             block.pop("in_channels", None)
 
-        stages = nn.ModuleList()
-        current_channels = in_channels
+        stages = {}
+        settings = zip(channels, repeats, strides, strict = True)
+        for stage_idx, (out_channels, count, stride) in enumerate(settings, start = 1):
+            blocks = {}
 
-        for out_channels, count, stride in zip(
-            channels, layers, strides, strict=True
-        ):
-            stage_configs = []
-
-            for i in range(count):
+            # 每个阶段只有第一个残差块使用配置中的步长
+            for block_idx in range(1, count + 1):
                 block_config = block.copy()
                 block_config["out_channels"] = out_channels
-                block_config["stride"] = stride if i == 0 else 1
-                stage_configs.append(block_config)
+                block_config["stride"] = stride if block_idx == 1 else 1
+                blocks[f"block{block_idx}"] = block_config
 
-            stage, current_channels = builder.build_layers(stage_configs, current_channels)
-            stages.append(stage)
+            stages[f"stage{stage_idx}"] = {
+                "type": "SequentialBlock",
+                "layers": blocks
+            }
 
-        return stages, current_channels
-
-    def forward(self, x):
-        x = self.stem(x)
-
-        for stage_idx, stage in enumerate(self.backbone):
-            for block_idx, block in enumerate(stage):
-                x = block(x)
-
-        return x
+        stages = merge_component_config(stages, layers)
+        super().__init__(stages, in_channels)

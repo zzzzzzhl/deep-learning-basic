@@ -1,4 +1,5 @@
 import torch
+from datasets.dataloader import select_test_loader
 from .base_runner import BaseRunner
 
 
@@ -7,23 +8,17 @@ class EvalRunner(BaseRunner):
         执行测试集评测并汇总指标
     """
 
-    def __init__(self, task, device, callbacks = None,
+    def __init__(self, task, device, data_manager, *,
                  config = None, checkpoint_path = None,
                  callback_manager = None):
-        super().__init__(
-            task, device, callbacks = callbacks,
-            callback_manager = callback_manager
-        )
+        super().__init__(task, device, data_manager, callback_manager = callback_manager)
         self.config = config
         self.checkpoint_path = checkpoint_path
 
-    def load_checkpoint(self, path):
-        self.task.load_checkpoint(path, self.device)
-        self.checkpoint_path = path
-
     @torch.inference_mode()
-    def evaluate(self, dataloader):
-        self.dataloader = dataloader
+    def evaluate(self, mode, index, batch_indices):
+        test_loader = self.data_manager.get("test")
+        dataloader = select_test_loader(test_loader, mode, index, batch_indices)
         self.results = None
         self.task.eval()
         with self._session("eval", dataloader):

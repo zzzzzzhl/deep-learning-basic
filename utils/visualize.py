@@ -43,20 +43,16 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
         save_path：整张图的保存路径
         xlabel：共用的横坐标名称
     """
-    # 所有行共用同一套列，缺少的子图留空
-    columns = {}
-    for groups in rows.values():
-        for title in groups:
-            columns.setdefault(title, len(columns))
-
+    columns = _curve_columns(rows)
     if not columns:
         return
 
     save_path = Path(save_path)
     save_path.parent.mkdir(parents = True, exist_ok = True)
-    size = (5 * len(columns), 5 * len(rows))
+    column_count = max(columns.values()) + 1
+    size = (5 * column_count, 5 * len(rows))
     figure = plt.figure(figsize = size, constrained_layout = True)
-    grid = figure.add_gridspec(len(rows), len(columns))
+    grid = figure.add_gridspec(len(rows), column_count)
     first_axis = None
 
     try:
@@ -167,6 +163,29 @@ def plot_detection(image, target, prediction, classes, save_path):
 """
 —————————————————————————————————————————— 内部绘图函数 ————————————————————————————————————————
 """
+
+def _curve_columns(rows):
+    """
+        同名子图上下对齐，不在同一行出现的子图可以共用一列
+    """
+    title_rows = {}
+    for name, groups in rows.items():
+        for title in groups:
+            title_rows.setdefault(title, set()).add(name)
+
+    columns = {}
+    occupied = []
+    for title, names in title_rows.items():
+        column = 0
+        while column < len(occupied) and occupied[column] & names:
+            column += 1
+        if column == len(occupied):
+            occupied.append(set())
+        occupied[column].update(names)
+        columns[title] = column
+
+    return columns
+
 
 def _draw_curves(axis, curves):
     """

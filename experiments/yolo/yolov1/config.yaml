@@ -1,116 +1,59 @@
 # train 只训练，eval 只评测，train_eval 训练后评测
 run_mode: train
 
+# —————————————————————————————————————————— 检测任务 ————————————————————————————————————————
+# YOLOv1Task 负责将真实框编码为网格标签，并将模型输出解码为候选框和类别得分
+task:
+  type: YOLOv1Task
+
+loss:
+  type: YOLOv1Loss
+  lambda_coord: 5
+  lambda_noobj: 0.5
+
+# 得分过滤和非极大值抑制，计算 mAP50 时跳过得分过滤
+postprocess:
+  threshold: 0.5
+  iou_threshold: 0.5
+
+# Precision、Recall、F1 使用的预测框与真实框匹配阈值
+match_iou_threshold: 0.5
+
+metrics:
+  - type: DetectionPrecision
+    name: precision
+
+  - type: DetectionRecall
+    name: recall
+
+  - type: DetectionF1
+    name: f1
+
+  - type: DetectionMAP50
+    name: map50
+
+# —————————————————————————————————————————— 预训练权重 ————————————————————————————————————————
 pretrained:
   yolov1:
-    path: &yolov1_checkpoint experiments/yolo/yolov1/pretrained/best.pt
-    target: backbone
+    path: &yolov1_checkpoint experiments/yolo/yolov1/pretrained/yolov1.pt
     key: task
-    prefix: "model.backbone."
-    match_mode: order
+    prefix: "model."
+    # 训练仅加载输入层和主干，检测头重新初始化
+    layers:
+      stem: stem
+      backbone: backbone
+    strict: false
 
+# —————————————————————————————————————————— YOLOv1 模型 ————————————————————————————————————————
 models:
   yolov1:
     type: yolov1
 
-    backbone:
-      type: Darknet
-
-      stem:
-        type: ConvBlock
-        norm: BatchNorm2d
-        in_channels: 3
-        out_channels: 64
-        kernel_size: 7
-        stride: 2
-        padding: 3
-        pool: true
-        activation: &leaky
-          type: LeakyReLU
-          negative_slope: 0.1
-
-      backbone:
-        - type: ConvBlock
-          norm: BatchNorm2d
-          out_channels: 192
-          activation: *leaky
-          pool: true
-
-        # 第三阶段
-        - &conv1
-          type: ConvBlock
-          norm: BatchNorm2d
-          out_channels: 128
-          kernel_size: 1
-          padding: 0
-          activation: *leaky
-
-        - &conv3
-          type: ConvBlock
-          norm: BatchNorm2d
-          out_channels: 256
-          activation: *leaky
-
-        - <<: *conv1
-          out_channels: 256
-
-        - <<: *conv3
-          out_channels: 512
-          pool: true
-
-        # 第四阶段，重复4次
-        - &c256
-          <<: *conv1
-          out_channels: 256
-
-        - &c512
-          <<: *conv3
-          out_channels: 512
-
-        - *c256
-        - *c512
-        - *c256
-        - *c512
-        - *c256
-        - *c512
-
-        - &c512_1
-          <<: *conv1
-          out_channels: 512
-
-        - <<: *conv3
-          out_channels: 1024
-          pool: true
-
-        # 第五阶段
-        - *c512_1
-
-        - &c1024
-          <<: *conv3
-          out_channels: 1024
-
-        - *c512_1
-        - *c1024
-
-        - &tail
-          <<: *c1024
-          norm: null
-
-        - <<: *tail
-          stride: 2
-
-        # 第六阶段
-        - *tail
-        - *tail
-
     head:
-      type: YOLOv1Head
       num_classes: 20
 
-loss:
-  type: YOLOv1Loss
-
-data_manager:
+# —————————————————————————————————————————— VOC2007 数据集 ————————————————————————————————————————
+data:
   batch_size: 32
   num_workers: 0
   collate_fn: DetectionCollate
@@ -157,6 +100,7 @@ data_manager:
     - type: ToTensorAll
     - *resize
 
+# —————————————————————————————————————————— 训练配置 ————————————————————————————————————————
 optimizer:
   type: SGD
   lr: 0.0001
@@ -167,6 +111,7 @@ trainer:
   epochs: 300
   val_interval: 5
 
+# —————————————————————————————————————————— 评测配置 ————————————————————————————————————————
 evaluator:
   # 仅独立评测时加载完整任务权重
   checkpoint_path: *yolov1_checkpoint
@@ -177,22 +122,11 @@ evaluator:
   # batch 模式可选择多个批次，未指定时使用 index
   # batch_indices: [0, 3, 5]
 
-metrics:
-  - type: DetectionPrecision
-    name: precision
-
-  - type: DetectionRecall
-    name: recall
-
-  - type: DetectionF1
-    name: f1
-
-  - type: DetectionMAP50
-    name: map50
-
+# —————————————————————————————————————————— 可视化 ————————————————————————————————————————
 visualization:
   # 曲线沿用默认配置，训练结束后绘制一次
   feature_map:
+    type: feature_map
     enabled: true
     # 缓存预处理后的训练样本，每 5 轮用当前权重绘制一次
     interval: 5
@@ -200,7 +134,7 @@ visualization:
 
   train_detection:
     # 与特征图共享第 0 张图片和同一次前向计算
-    source: detection
+    type: detection
     enabled: true
     stage: train
     event: on_epoch_end
@@ -209,7 +143,7 @@ visualization:
 
   # 划分完成后缓存验证集第 0 张图片，特征图和检测图共用一次推理
   val_feature_map:
-    source: feature_map
+    type: feature_map
     enabled: true
     stage: train
     split: val
@@ -218,7 +152,7 @@ visualization:
     index: 0
 
   val_detection:
-    source: detection
+    type: detection
     enabled: true
     stage: train
     split: val
@@ -227,6 +161,7 @@ visualization:
     index: 0
 
   detection:
+    type: detection
     enabled: true
     stage: eval
     event: on_batch_end

@@ -1,102 +1,92 @@
-from abc import ABC, abstractmethod
-# 导入项目组件，执行自定义注册装饰器。
-from callbacks import CallbackManager
-from datasets import DataManager
-from models import ModelManager
+from pathlib import Path
 
-from core import ConfigManager, builder
+from datasets.datasets import get_classes
+
+from core import builder
 from utils import get_device
 from .runners import TrainRunner, EvalRunner
-from tasks import SupervisedTask, ClassificationTask, DetectionTask
-from tasks.detection import DETECTION_TASKS
+
 """
-—————————————————————————————————————————— 所有组装的基类 ————————————————————————————————————————
+—————————————————————————————————————————— 实验入口 ————————————————————————————————————————
 """
 
-class BaseExperiment(ABC):
+class Experiment:
     """
-        对上层的接口，统筹管理所有的模块
-        初始化的时候加载配置，根据配置生成模型，运行设备，加载数据集
-        根据选择的模式进行训练，评估或训练完评估，
-        差异点主要是不同任务需要的损失变化映射等，因此task会需要继承并重载
+        统一管理实验配置、模型和数据，按运行模式协调训练与评测
     """
 
     def __init__(self, config_path):
-        self.config_manager = ConfigManager(config_path)
-        self.model_manager = ModelManager()
-        models = builder.build_models(self.config_manager["models"])
-        for name, model in models.items():
-            self.model_manager.register(name, model)
+        # 读取实验配置，选择运行设备
+        self.config_path = Path(config_path).resolve()
+        self.config = builder.build_config(self.config_path)
+        self.device = get_device(self.config["trainer"]["device"])
 
-        components = builder.build_data_components(self.config_manager["data_manager"])
-        sources = components.pop("sources")
-        self.data_manager = DataManager(**components)
-        for name, source in sources.items():
-            self.data_manager.register(name, source)
-
-        self.device = get_device(self.config_manager.device)
-        self.task = self.build_task()
+        # 构建模型和任务，将任务移到运行设备
+        self.model_manager = builder.build_model_manager(self.config["models"])
+        self.task = builder.build_task(self.config, self.model_manager)
         self.task.to(self.device)
+
+        # 数据管理器和训练器按需创建
+        self.data_manager = None
         self.trainer = None
 
-    @property
-    def config(self):
-        return self.config_manager.config
-
-    @property
-    def models(self):
-        return self.model_manager.models
-
     def load_pretrained(self):
-        self.model_manager.load_pretrained(self.config_manager.get("pretrained") or {})
+        self.model_manager.load_pretrained(self.config.get("pretrained") or {})
 
     def load_checkpoint(self, checkpoint_path=None):
         """独立评测时加载完整任务权重。"""
         if checkpoint_path is None:
-            checkpoint_path = self.config_manager.checkpoint_path
+            checkpoint_path = self.config["evaluator"]["checkpoint_path"]
         if not checkpoint_path:
             raise ValueError("独立评测需要配置 evaluator.checkpoint_path 或传入权重路径")
 
-        self.task.load_checkpoint(checkpoint_path)
+        self._restore_checkpoint(checkpoint_path)
         return checkpoint_path
 
-    @abstractmethod
-    def build_task(self):
-        """由具体实验组装任务。"""
-        pass
+    def _restore_checkpoint(self, path):
+        """
+            构建数据加载器前恢复任务权重和归一化参数
+        """
+        checkpoint = self.task.load_checkpoint(path)
+        data = self.config["data"]
+        normalize = checkpoint.get("normalize")
+        if data.get("normalize") != normalize:
+            data["normalize"] = normalize
+            if self.data_manager is not None and "test" in self.data_manager.loaders:
+                self.data_manager.remove("test")
+        return checkpoint
 
     def build_optimizer(self):
-        return builder.build_optimizer(self.config_manager["optimizer"], self.task.parameters())
+        config = self.config["optimizer"]
+        optimizer = builder.build_optimizer(config, self.task.parameters())
+        defaults = getattr(optimizer, "defaults", {})
+        if isinstance(config, dict) and "lr" in defaults:
+            config.setdefault("lr", defaults["lr"])
+        return optimizer
 
     def build_scheduler(self):
-        return builder.build_scheduler(self.config_manager["scheduler"], self.optimizer)
+        return builder.build_scheduler(self.config.get("scheduler"), self.optimizer)
 
-    def build_hooks(self, stage):
-        return builder.build_hooks(self.config_manager["visualization"], stage)
-
-    def register_hooks(self, stage):
+    def prepare_stage(self, stage, loader):
         """
-            只替换当前阶段的配置，进入运行阶段后再挂载到模型
+            准备任务的阶段钩子，返回当前运行器使用的回调管理器
         """
-        hooks = self.build_hooks(stage)
-        self.task.hook_manager.clear_stage(stage)
-        for name, hook in hooks.items():
-            self.task.register_hook(name, hook, stage = stage)
-
-    def build_callbacks(self, stage):
-        return builder.build_callbacks(
-            self.config_manager["callbacks"],
+        visualization = self.config["visualization"]
+        directory = self.config_path.parent
+        builder.build_hook_manager(visualization, stage, self.task, directory = directory)
+        return builder.build_callback_manager(
+            self.config.get("callbacks"),
             stage = stage,
-            visualization = self.config_manager["visualization"],
-            classes = self.data_manager.classes
+            visualization = visualization,
+            classes = get_classes(loader.dataset),
+            directory = directory
         )
 
-    def build_trainer(self, train_loader, val_loader):
+    def build_trainer(self):
         return TrainRunner(
             task = self.task,
             optimizer = self.optimizer,
-            train_loader = train_loader,
-            val_loader = val_loader,
+            data_manager = self.data_manager,
             scheduler = self.scheduler,
             device = self.device,
             callback_manager = self.train_callback_manager,
@@ -107,6 +97,7 @@ class BaseExperiment(ABC):
         return EvalRunner(
             task = self.task,
             device = self.device,
+            data_manager = self.data_manager,
             callback_manager = self.eval_callback_manager,
             config = self.config,
             checkpoint_path = checkpoint_path
@@ -117,36 +108,44 @@ class BaseExperiment(ABC):
         if self.trainer is None or checkpoint_path is not None:
             checkpoint_path = self.load_checkpoint(checkpoint_path)
 
-        test_loader = self.data_manager.test_dataloader(**self.config_manager.eval_args)
-        self.register_hooks("eval")
-
-        self.eval_callback_manager = CallbackManager()
-        for callback in self.build_callbacks("eval"):
-            self.eval_callback_manager.register(callback)
+        eval_args = self.config["evaluator"].copy()
+        eval_args.pop("checkpoint_path")
+        self.data_manager = builder.build_data_manager(self.config["data"], "test", self.data_manager)
+        self.eval_callback_manager = self.prepare_stage("eval", self.data_manager.get("test"))
 
         self.evaluator = self.build_evaluator(checkpoint_path)
-        return self.evaluator.evaluate(test_loader)
+        return self.evaluator.evaluate(**eval_args)
 
     def train(self):
-        resume_path = self.config_manager.resume_path
+        # 从头训练时按配置加载预训练权重
+        train_config = self.config["trainer"]
+        resume_path = train_config["resume_path"]
         if resume_path is None:
             self.load_pretrained()
+        else:
+            checkpoint = self._restore_checkpoint(resume_path)
 
-        train_loader = self.data_manager.train_dataloader()
-        val_loader = self.data_manager.val_dataloader()
+        # 准备训练集和验证集
+        self.data_manager = builder.build_data_manager(
+            self.config["data"], "train", self.data_manager
+        )
+
+        # 构建训练器及其依赖
         self.optimizer = self.build_optimizer()
         self.scheduler = self.build_scheduler()
-        self.register_hooks("train")
+        self.train_callback_manager = self.prepare_stage("train", self.data_manager.get("train"))
+        trainer = self.build_trainer()
 
-        self.train_callback_manager = CallbackManager()
-        for callback in self.build_callbacks("train"):
-            self.train_callback_manager.register(callback)
-
-        trainer = self.build_trainer(train_loader, val_loader)
+        # 复用已读取的断点，恢复优化器、调度器和训练轮次
         if resume_path is not None:
-            trainer.load_checkpoint(resume_path)
+            trainer.restore_training_state(checkpoint)
+            del checkpoint
 
-        trainer.fit(**self.config_manager.fit_args)
+        # 训练完成后保留训练器，供后续评测使用
+        trainer.fit(
+            epochs = train_config["epochs"],
+            val_interval = train_config["val_interval"]
+        )
         self.trainer = trainer
         return trainer
 
@@ -154,55 +153,14 @@ class BaseExperiment(ABC):
         """
             根据运行模式选择只训练、只评测或训练后评测
         """
-        mode = self.config_manager.run_mode
+        mode = self.config["run_mode"]
+        if mode not in ("train", "eval", "train_eval"):
+            raise ValueError(f"不支持的 run_mode：{mode}，请选择 train、eval 或 train_eval")
 
         if mode == "eval":
-            return self.evaluate(self.config_manager.checkpoint_path)
+            return self.evaluate(self.config["evaluator"]["checkpoint_path"])
 
         trainer = self.train()
         if mode == "train_eval":
             return self.evaluate()
         return trainer
-
-"""
-—————————————————————————————————————————— 监督模型的组装基类 ————————————————————————————————————————
-"""
-
-class SupervisedExperiment(BaseExperiment):
-    """自动将唯一的模型和损失函数组装为监督学习任务。"""
-
-    task_class = SupervisedTask
-    task_classes = {}
-
-    def build_task(self, **kwargs):
-        model = self.model_manager.get()
-        criterion = builder.build_loss(self.config_manager["loss"])
-        metrics = builder.build_metrics(self.config_manager["metrics"] or [])
-
-        task_class = self.task_classes.get(type(model), self.task_class)
-        task = task_class(model, criterion, metrics = metrics, **kwargs)
-        task.model_name, = self.models
-        return task
-
-"""
-—————————————————————————————————————————— 分类任务的组装 ————————————————————————————————————————
-"""
-
-class ClassificationExperiment(SupervisedExperiment):
-    task_class = ClassificationTask
-
-"""
-—————————————————————————————————————————— 检测任务的组装 ————————————————————————————————————————
-"""
-
-class DetectionExperiment(SupervisedExperiment):
-    """目标检测实验基类。"""
-
-    task_class = DetectionTask
-    task_classes = DETECTION_TASKS
-
-    def build_task(self):
-        return super().build_task(
-            postprocess_config = self.config_manager["postprocess"],
-            match_iou_threshold = self.config_manager["match_iou_threshold"]
-        )

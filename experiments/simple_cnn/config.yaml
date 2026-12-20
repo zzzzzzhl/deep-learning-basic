@@ -1,6 +1,9 @@
 # train 只训练，eval 只评测，train_eval 训练后评测
 run_mode: train
 
+task:
+  type: ClassificationTask
+
 # 2层卷积以及一层全连接层
 models:
   # 模型的名称可以自定义
@@ -8,23 +11,23 @@ models:
     type: simple_cnn
 
     backbone:
-      - type: ConvBlock
-        in_channels: 1
-        out_channels: 16
-        pool: true
+      type: SimpleCNNBackbone
+      layers:
+        - type: ConvBlock
+          in_channels: 1
+          out_channels: 16
+          pool: true
 
-      - type: ConvBlock
-        out_channels: 32
-        pool: true
+        - type: ConvBlock
+          out_channels: 32
+          pool: true
 
     head:
       type: ClassificationHead
       in_features: 1568
       num_classes: 10
 
-data_manager:
-  image_only: true
-
+data:
   train_datasets:
     - type: mnist
       data_dir: datasets/data/mnist

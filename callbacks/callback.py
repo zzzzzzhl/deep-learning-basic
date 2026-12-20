@@ -180,6 +180,13 @@ class SaveCheckpointCallback(Callback):
 
     supported_stage = "train"
 
+    default_config = {
+        "save_dir": "outputs/checkpoints",
+        "interval": 0,
+        "save_best": False,
+        "save_last": True
+    }
+
     def __init__(self, save_dir, interval, save_best, save_last):
         self.save_dir = Path(save_dir)
         self.interval = interval
@@ -211,6 +218,11 @@ class SaveCheckpointCallback(Callback):
             )
         }
 
+        # 只保存归一化参数，独立评测时无需再次读取训练集
+        data = (trainer.config or {}).get("data", {})
+        if data.get("normalize") is not None:
+            checkpoint["normalize"] = data["normalize"]
+
         torch.save(checkpoint, self.save_dir / filename)
 
 
@@ -230,17 +242,32 @@ class VisualizationCallback(Callback):
         self.pending = {}
 
         for name, config in renderers.items():
-            if config["source"] == "curve":
+            if config["type"] == "curve":
                 if config["stage"] != "train" or config["event"] not in ("on_epoch_end", "on_train_end"):
                     raise ValueError("训练曲线仅支持 on_epoch_end 或 on_train_end")
                 self.curves[name] = config
-            elif config["source"] == "detection":
+            elif config["type"] == "detection":
                 self.sample_configs[name] = config
 
     def on_train_begin(self, trainer):
         self.train_history = {}
         self.val_history = {}
         self.metric_history = {}
+        self.lr_history = {}
+
+    def on_epoch_begin(self, trainer):
+        """
+            调度器在每轮结束时更新学习率，提前记录本轮各参数组实际使用的值
+        """
+        if not self.curves:
+            return
+
+        groups = trainer.optimizer.param_groups
+        rates = {}
+        for index, group in enumerate(groups, start = 1):
+            name = "lr" if len(groups) == 1 else f"lr_{index}"
+            rates[name] = float(group["lr"])
+        self._record_history(self.lr_history, trainer.epoch, rates)
 
     def on_sample_begin(self, runner):
         """
@@ -304,6 +331,7 @@ class VisualizationCallback(Callback):
 
             rows = {}
             rows["Training"] = self._group_curves(self.train_history)
+            rows["Training"]["Learning rate"] = self.lr_history
             if self.val_history:
                 rows["Validation"] = self._group_curves(self.val_history)
                 if self.metric_history:
@@ -314,7 +342,7 @@ class VisualizationCallback(Callback):
 
     def _record_history(self, history, epoch, values):
         """
-            按实际轮次记录各项损失或指标
+            按实际轮次记录损失、学习率或指标
         """
         for name, value in values.items():
             history.setdefault(name, {})[epoch] = value

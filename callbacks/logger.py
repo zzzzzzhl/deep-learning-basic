@@ -1,8 +1,57 @@
 import logging
+import inspect
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
-from core import ConfigManager
+from core import builder, MODELS, MODULES, LOSSES, SPLITTERS
+
+
+def _expand_modules(config, registry = MODULES):
+    """
+        先展开模型预设，再逐层展开网络块的默认参数
+    """
+    if isinstance(config, list):
+        for index, item in enumerate(config):
+            config[index] = _expand_modules(item)
+    elif isinstance(config, dict):
+        name = config.get("type")
+        if name in registry:
+            defaults = getattr(registry.get(name), "default_config", {})
+            config = builder.merge_component_config(defaults, config)
+        for key, value in config.items():
+            config[key] = _expand_modules(value)
+    return config
+
+
+def _function_config(config, registry):
+    """
+        记录损失函数和数据划分函数声明的默认参数
+    """
+    if isinstance(config, str):
+        config = {"type": config}
+    component = registry.get(config["type"])
+    if inspect.isfunction(component):
+        for name, param in inspect.signature(component).parameters.items():
+            if param.default is not inspect.Parameter.empty:
+                config.setdefault(name, param.default)
+    return config
+
+
+def _run_config(config):
+    """
+        记录本次运行使用的配置，不改动用户传入的参数
+    """
+    result = deepcopy(config)
+    result["callbacks"] = builder.build_callback_config(result.get("callbacks"))
+    splitter = result.get("data", {}).get("splitter")
+    if isinstance(splitter, (str, dict)):
+        result["data"]["splitter"] = _function_config(splitter, SPLITTERS)
+    if result.get("loss"):
+        result["loss"] = _function_config(result["loss"], LOSSES)
+    for name, model in result.get("models", {}).items():
+        result["models"][name] = _expand_modules(model, MODELS)
+    return result
 
 
 def log_run_config(logger, config, device, checkpoint_path = None):
@@ -14,7 +63,7 @@ def log_run_config(logger, config, device, checkpoint_path = None):
         logger.info(f"评估权重：{Path(checkpoint_path).resolve()}")
 
     if config is not None:
-        config = ConfigManager.get_run_config(config)
+        config = _run_config(config)
         content = yaml.safe_dump(config, allow_unicode = True, sort_keys = False)
         logger.info("本次运行配置：\n%s", content.rstrip(), extra = {"file_only": True})
 

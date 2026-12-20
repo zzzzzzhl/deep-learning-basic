@@ -1,5 +1,5 @@
 from . import builder
-from .config import ConfigManager, get_defaults, load_config, merge_config
+from .config import Config
 from .manager import BaseManager
 from .register import (
     Registry,
@@ -9,6 +9,7 @@ from .register import (
     NORMS,
     METRICS,
     MODELS,
+    TASKS,
     DATASETS,
     SPLITTERS,
     COLLATES,
@@ -23,10 +24,7 @@ from .register import (
 __all__ = [
     "builder",
     "BaseManager",
-    "ConfigManager",
-    "get_defaults",
-    "load_config",
-    "merge_config",
+    "Config",
     "Registry",
     "MODULES",
     "ACTIVATIONS",
@@ -34,6 +32,7 @@ __all__ = [
     "NORMS",
     "METRICS",
     "MODELS",
+    "TASKS",
     "DATASETS",
     "SPLITTERS",
     "COLLATES",

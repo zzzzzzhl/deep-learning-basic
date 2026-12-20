@@ -1,13 +1,13 @@
 import inspect
 from functools import partial
+from pathlib import Path
 
 from torch import nn
-from torch.utils.data import ConcatDataset
 
-from .config import ConfigManager
+from .config import Config
 from .register import (
-    ACTIVATIONS, CALLBACKS, COLLATES, DATASETS, LOSSES, MODELS,
-    METRICS, MODULES, NORMS, OPTIMIZERS, POOLINGS, RENDERERS, SCHEDULERS, SPLITTERS, TRANSFORMS,
+    ACTIVATIONS, CALLBACKS, LOSSES, MODELS,
+    METRICS, MODULES, NORMS, OPTIMIZERS, POOLINGS, RENDERERS, SCHEDULERS,
 )
 
 
@@ -33,84 +33,99 @@ def build_components(configs, registry, **kwargs):
         components[name] = build_from_config(config, registry, **kwargs)
     return components
 
-def build_layers(configs, in_channels=None):
+
+def build_layer(config, in_channels = None):
     """
-        多层组装的部分，多个块直接组成ModuList
+        构建一层并返回输出维度，显式配置的输入维度优先
     """
     import models
+
+    if isinstance(config, nn.Module):
+        return config, _output_channels(config, {}, in_channels)
+
+    if isinstance(config, str):
+        config = {"type": config}
+
+    _, component, params = _resolve_component(config, MODULES)
+    names = (
+        "in_channels", "in_features", "embed_dim",
+        "num_features", "num_channels", "normalized_shape"
+    )
+    _set_channels(component, params, in_channels, names, config)
+
+    layer = component(**params)
+    return layer, _output_channels(layer, params, in_channels)
+
+
+def build_layers(configs, in_channels = None):
+    """
+        按配置顺序组装多层，将上一层的输出维度传给下一层
+        列表按下标排列，字典按层名的定义顺序排列
+    """
+    if isinstance(configs, dict):
+        configs = configs.values()
 
     layers = nn.ModuleList()
     channels = in_channels
 
     for config in configs:
-        _, component, params = _resolve_component(config, MODULES)
-        _set_channels(component, params, channels, ("in_channels",))
-
-        layer = component(**params)
+        layer, channels = build_layer(config, channels)
         layers.append(layer)
 
-        channels = _output_channels(layer, params, channels)
-
     return layers, channels
-
-
-def build_datasets(configs, transform = None):
-    """
-        单个配置直接创建数据集，多个配置按顺序拼接，未配置时返回 None
-    """
-    from datasets.utils import get_classes
-
-    if not configs:
-        return None
-
-    if isinstance(configs, (dict, str)):
-        configs = [configs]
-
-    datasets = []
-    classes = None
-    for config in configs:
-        if transform is None:
-            dataset = build_dataset(config)
-        else:
-            dataset = build_dataset(config, transform = transform)
-
-        names = get_classes(dataset)
-        if names is not None:
-            names = tuple(names)
-            if classes is not None and names != classes:
-                raise ValueError("拼接数据集的类别或顺序不一致，请先统一类别编号")
-            classes = names
-
-        datasets.append(dataset)
-
-    if len(datasets) == 1:
-        return datasets[0]
-
-    return ConcatDataset(datasets)
 
 
 """
 —————————————————————————————————————————— 多个模块传入直接封装成ModuList ————————————————————————————————————————
 """
 
+def _component_defaults(defaults, config):
+    """
+        替换组件类型时，不继承原组件的参数
+    """
+    if not isinstance(defaults, dict) or not isinstance(config, dict):
+        return defaults
+    if "type" in defaults and "type" in config and defaults["type"] != config["type"]:
+        return {}
+
+    params = defaults.copy()
+    for key, value in config.items():
+        if key in defaults and isinstance(value, dict):
+            params[key] = _component_defaults(defaults[key], value)
+    return params
+
+
+def merge_component_config(defaults, config):
+    """
+        保留相同组件的默认参数，允许单独替换子模块
+    """
+    return Config.merge_config(_component_defaults(defaults, config), config)
+
+
 def _resolve_component(config, registry):
     """
-        合并配置后，找到对应的组件
+        根据名称找到组件，合并该组件自己提供的默认参数
     """
-    config = ConfigManager.component_config(registry.name, config)
-    name = config.pop("type")
-    return name, registry.get(name), config
+    if isinstance(config, str):
+        config = {"type": config}
 
-def _set_channels(component, params, channels, names):
+    params = config.copy()
+    name = params.pop("type")
+    component = registry.get(name)
+    defaults = getattr(component, "default_config", None)
+    if defaults is not None:
+        params = merge_component_config(defaults, params)
+    return name, component, params
+
+def _set_channels(component, params, channels, names, config = None):
     """
-        兼容补齐，如果没有给下一层的输入通道就拿上一层的输出通道补齐
+        按构造函数的参数名补齐输入维度，用户配置优先于推算值和默认值
     """
     if channels is None:
         return
 
-    for name in names:
-        if name in params:
-            return
+    if config is None:
+        config = params
 
     try:
         parameters = inspect.signature(component).parameters
@@ -123,16 +138,19 @@ def _set_channels(component, params, channels, names):
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
             inspect.Parameter.KEYWORD_ONLY,
         ):
-            params[name] = channels
+            if name not in config:
+                params[name] = channels
             return
 
 def _output_channels(layer, params, channels):
     """
         获取一层输出通道，给下一层用
     """
-    channels = params.get("in_channels", channels)
-    channels = params.get("out_channels", channels)
-    return getattr(layer, "out_channels", channels)
+    for name in ("out_channels", "out_features", "embed_dim"):
+        value = getattr(layer, name, params.get(name))
+        if value is not None:
+            return value
+    return params.get("in_channels", channels)
 
 
 """
@@ -160,7 +178,7 @@ def build_norm(norm, channels):
         norm = "BatchNorm2d"
 
     _, component, params = _resolve_component(norm, NORMS)
-    channel_names = ("num_channels", "num_features", "channels", "in_channels")
+    channel_names = ("num_channels", "num_features", "channels", "in_channels", "normalized_shape")
     _set_channels(component, params, channels, channel_names)
     return component(**params)
 
@@ -180,107 +198,199 @@ def build_metrics(configs):
     return metrics
 
 
-def _build_callable(config, registry, **kwargs):
-    _, component, params = _resolve_component(config, registry)
+def build_callable(config, registry, **kwargs):
+    """
+        未配置时返回 None，已配置时构建可调用对象
+    """
+    if config is None:
+        return None
+
+    name, component, params = _resolve_component(config, registry)
     params.update(kwargs)
 
     if inspect.isfunction(component):
         return partial(component, **params)
 
-    return component(**params)
+    instance = component(**params)
+    if not callable(instance):
+        raise TypeError(f"{name} 必须是可调用对象")
+    return instance
 
 
-def build_transform(configs, *, image_only=False):
-    """根据配置构建数据预处理组件。"""
-    if configs is None:
+"""
+—————————————————————————————————————————— 实验配置 ————————————————————————————————————————
+"""
+
+def build_config(config_path, overrides = None):
+    """
+        读取实验配置，补齐各模块的默认参数
+    """
+    config = Config.load(config_path, overrides)
+    config.setdefault("run_mode", "train")
+    config["trainer"] = build_trainer_config(config.get("trainer"))
+    config["evaluator"] = build_evaluator_config(config.get("evaluator"))
+    config["visualization"] = build_visualization_config(config.get("visualization"))
+    config["data"] = build_data_config(config.get("data"))
+    return config
+
+
+def build_trainer_config(config = None):
+    """
+        未指定训练轮数时训练一轮，val_interval 为 0 时不验证
+    """
+    defaults = {
+        "device": "auto",
+        "epochs": 1,
+        "val_interval": 0,
+        "resume_path": None
+    }
+    return Config.merge_config(defaults, config or {})
+
+
+def build_evaluator_config(config = None):
+    """
+        默认评测整个测试集，独立评测时指定权重路径
+    """
+    defaults = {
+        "checkpoint_path": None,
+        "mode": "all",
+        "index": 0,
+        "batch_indices": None
+    }
+    return Config.merge_config(defaults, config or {})
+
+
+def build_data_config(config = None):
+    """
+        合并数据加载的默认参数和用户配置
+    """
+    defaults = {
+        "batch_size": 64,
+        "num_workers": 2,
+        "splitter": None,
+        "collate_fn": None
+    }
+    return Config.merge_config(defaults, config or {})
+
+
+"""
+—————————————————————————————————————————— 管理器构建 ————————————————————————————————————————
+"""
+
+def build_model_manager(config):
+    """
+        按配置名称构建模型，交给同一个模型管理器
+    """
+    from models import ModelManager
+
+    models = build_models(config)
+    return ModelManager(models)
+
+
+def build_data_manager(config, stage, manager = None):
+    """
+        按阶段构建并注册加载器，已注册的阶段直接复用
+    """
+    from datasets import DataManager
+    from datasets.dataloader import create_dataloaders
+
+    if manager is None:
+        manager = DataManager()
+
+    if stage in manager.loaders:
+        return manager
+
+    loaders = create_dataloaders(config, stage)
+    for name, loader in loaders.items():
+        manager.register(name, loader)
+
+    return manager
+
+
+def build_callback_manager(config, stage, **kwargs):
+    """
+        训练和评测分别创建回调管理器，只注册当前阶段的回调
+    """
+    from callbacks import CallbackManager
+
+    callbacks = build_callbacks(config, stage = stage, **kwargs)
+    return CallbackManager(callbacks)
+
+
+def build_hook_manager(visualization, stage, task, *, directory = None):
+    """
+        复用任务的钩子管理器，只更新当前阶段的注册信息
+    """
+    manager = task.hook_manager
+    hooks = build_hooks(visualization, stage, directory = directory)
+    manager.clear_stage(stage)
+    for name, hook in hooks.items():
+        task.register_hook(name, hook, stage = stage)
+
+    return manager
+
+
+"""
+—————————————————————————————————————————— 模型组成的封装 ————————————————————————————————————————
+"""
+
+def build_models(config, **kwargs):
+    import models
+
+    return build_components(config, MODELS, **kwargs)
+
+
+def build_task(config, model_manager):
+    """
+        将实验配置和已有模型交给任务模块组装
+    """
+    from tasks import create_task
+
+    return create_task(config, model_manager)
+
+
+def build_module(config, **kwargs):
+    import models
+
+    return build_from_config(config, MODULES, **kwargs)
+
+
+def build_loss(config, **kwargs):
+    import tasks
+
+    return build_callable(config, LOSSES, **kwargs)
+
+
+def build_optimizer(config, params, **kwargs):
+    """
+        未指定学习率时使用对应优化器自身的默认值
+    """
+    return build_from_config(config, OPTIMIZERS, params = params, **kwargs)
+
+
+def build_scheduler(config, optimizer):
+    if config is None:
         return None
-
-    import datasets.transforms
-    from torchvision.transforms import Compose
-
-    if callable(configs):
-        transform = configs
-    else:
-        steps = []
-        for config in configs:
-            step = _build_callable(config, TRANSFORMS)
-            steps.append(step)
-        transform = Compose(steps)
-
-    if image_only:
-        return partial(datasets.transforms.image_transform, transform=transform)
-    return transform
+    return build_from_config(config, SCHEDULERS, optimizer=optimizer)
 
 
-def build_image_transform(configs):
-    return build_transform(configs, image_only=True)
-
-
-def build_splitter(config):
+def _resolve_output_paths(config, directory):
     """
-        创建数据划分函数，输入数据集，返回训练集和验证集
+        按实验目录解析日志和输出路径，保留配置中的原始路径
     """
-    if config is None or callable(config):
-        return config
+    params = config.copy()
+    if directory is None:
+        return params
 
-    import datasets
-
-    return _build_callable(config, SPLITTERS)
-
-
-def build_collate(config):
-    if config is None or callable(config):
-        return config
-
-    import datasets
-
-    collate_fn = _build_callable(config, COLLATES)
-    if not callable(collate_fn):
-        raise TypeError("collate_fn 必须是可调用对象")
-    return collate_fn
+    for key in ("log_file", "save_dir"):
+        if params.get(key) is not None:
+            params[key] = str(Path(directory) / params[key])
+    return params
 
 
-def build_data_components(config):
-    """
-        将预处理绑定到对应的数据集，首次请求时再读取数据
-    """
-    from datasets.utils import split_train_val
-
-    components = ConfigManager.data_config(config)
-    train = components.pop("train_datasets", None)
-    val = components.pop("val_datasets", None)
-    test = components.pop("test_datasets", None)
-    splitter = build_splitter(components.pop("splitter"))
-
-    image_only = components.pop("image_only")
-    train_transform = build_transform(components.pop("train_transform", None), image_only = image_only)
-    val_transform = build_transform(components.pop("val_transform", None), image_only = image_only)
-    test_transform = build_transform(components.pop("test_transform", None), image_only = image_only)
-    if test_transform is None:
-        test_transform = val_transform
-
-    sources = {}
-    if splitter is not None:
-        if val:
-            raise ValueError("不能同时配置 splitter 和 val_datasets")
-        if not train:
-            raise ValueError("使用 splitter 时需要配置 train_datasets")
-        source = partial(build_datasets, train)
-        sources["train_val"] = partial(
-            split_train_val, source, splitter, train_transform, val_transform
-        )
-    else:
-        if train:
-            sources["train"] = partial(build_datasets, train, train_transform)
-        if val:
-            sources["val"] = partial(build_datasets, val, val_transform)
-    if test:
-        sources["test"] = partial(build_datasets, test, test_transform)
-
-    components["sources"] = sources
-    components["collate_fn"] = build_collate(components["collate_fn"])
-    return components
-
+"""
+—————————————————————————————————————————— 可视化组件 ————————————————————————————————————————
+"""
 
 def build_renderer(config, **kwargs):
     """
@@ -295,76 +405,111 @@ def build_renderer(config, **kwargs):
     elif name in ("curve_grid", "detection"):
         import callbacks
 
-    return _build_callable(config, RENDERERS, **kwargs)
+    return build_callable(config, RENDERERS, **kwargs)
 
 
-def build_scheduler(config, optimizer):
-    if config is None:
-        return None
-    return build_from_config(config, SCHEDULERS, optimizer=optimizer)
+def build_visualization_config(config = None):
+    """
+        按 type 构建绘图配置，同一种可视化类型可以配置多份
+    """
+    defaults = {
+        "curve": {
+            "enabled": True,
+            "requires_samples": False,
+            "stage": "train",
+            "event": "on_train_end",
+            "renderer": "curve_grid",
+            "save_dir": "outputs/curves"
+        },
+        "feature_map": {
+            "enabled": False,
+            "requires_samples": True,
+            "stage": "train",
+            "renderer": "feature_map",
+            "save_dir": "outputs/features",
+            "layers": "block",
+            "layer_names": [],
+            "max_channels": None
+        },
+        "detection": {
+            "enabled": False,
+            "requires_samples": True,
+            "stage": "eval",
+            "renderer": "detection",
+            "save_dir": "outputs/predictions"
+        }
+    }
+
+    items = {}
+    for name in defaults:
+        items[name] = {}
+    items.update(config or {})
+    visualization = {}
+    for name, item in items.items():
+        visualization_type = item.get("type", name)
+        settings = Config.merge_config(defaults[visualization_type], item)
+        settings["type"] = visualization_type
+        if settings["requires_samples"]:
+            settings = _build_sample_config(settings)
+            if settings["split"] == "val" and settings["save_dir"] == defaults[visualization_type]["save_dir"]:
+                settings["save_dir"] = str(Path(settings["save_dir"]) / "val")
+        visualization[name] = settings
+    return visualization
 
 
-"""
-—————————————————————————————————————————— 模型组成的封装 ————————————————————————————————————————
-"""
+def _build_sample_config(config):
+    """
+        训练时默认缓存固定样本，评测和按批绘图时使用当前批次
+    """
+    train = config["stage"] == "train"
+    event = "on_batch_end"
+    if train and config.get("mode") != "all":
+        event = "on_epoch_end"
 
-def build_models(config, **kwargs):
-    import models
-
-    return build_components(config, MODELS, **kwargs)
-
-
-def build_module(config, **kwargs):
-    import models
-
-    return build_from_config(config, MODULES, **kwargs)
-
-
-def build_dataset(config, **kwargs):
-    import datasets
-
-    return build_from_config(config, DATASETS, **kwargs)
-
-
-def build_loss(config, **kwargs):
-    import tasks
-
-    return _build_callable(config, LOSSES, **kwargs)
+    defaults = {
+        "split": "train" if train else "test",
+        "event": event,
+        "fixed": train and config.get("event", event) != "on_batch_end",
+        "interval": 1,
+        "mode": "image",
+        "index": 0,
+        "image_indices": None,
+        "batch_indices": None,
+        "max_images": None
+    }
+    return Config.merge_config(defaults, config)
 
 
-def build_optimizer(config, params, **kwargs):
-    return build_from_config(config, OPTIMIZERS, params=params, **kwargs)
-
-
-def build_hooks(visualization, stage):
+def build_hooks(visualization, stage, *, directory = None):
     """
         单独构建当前阶段的特征图钩子，普通钩子也可以直接通过任务注册
     """
     from tasks import FeatureMapHook
 
     hooks = {}
-    for name, config in visualization.items():
-        if config["source"] != "feature_map" or not config["enabled"] or config["stage"] != stage:
+    for name, item in visualization.items():
+        if item["type"] != "feature_map" or not item["enabled"] or item["stage"] != stage:
             continue
-        if stage == "train" and config.get("interval", 1) <= 0:
+        if stage == "train" and item.get("interval", 1) <= 0:
             continue
+        config = _resolve_output_paths(item, directory)
         renderer = build_renderer(config["renderer"])
         hooks[name] = FeatureMapHook(config, renderer)
     return hooks
 
 
-def build_renderers(visualization, stage, classes = None):
+def build_renderers(visualization, stage, classes = None, *, directory = None):
     """
         创建曲线和检测回调使用的绘图函数，按需绑定数据集的类别名称
     """
     renderers = {}
     for name, item in visualization.items():
-        if item["source"] == "feature_map" or not item["enabled"] or item["stage"] != stage:
+        if item["type"] == "feature_map" or not item["enabled"] or item["stage"] != stage:
             continue
 
-        settings = item.copy()
+        settings = _resolve_output_paths(item, directory)
         renderer = build_renderer(settings["renderer"])
-        if settings["source"] == "detection":
+        if settings["type"] == "detection":
             parameter = inspect.signature(renderer).parameters.get("classes")
             if parameter is not None and parameter.default is inspect.Parameter.empty:
                 if classes is None:
@@ -377,39 +522,73 @@ def build_renderers(visualization, stage, classes = None):
     return renderers
 
 
-def build_callbacks(config, stage = None, classes = None, visualization = None, **kwargs):
+"""
+—————————————————————————————————————————— 回调组件 ————————————————————————————————————————
+"""
+
+def build_callback_config(config = None):
     """
-        只创建当前阶段的回调，曲线和检测结果共用一个可视化回调
+        按名称独立覆盖训练日志、评测日志和权重保存配置
     """
     import callbacks
 
+    defaults = {
+        "train_logger": {
+            "type": "logger",
+            "stage": "train",
+            "log_file": "outputs/train.log"
+        },
+        "eval_logger": {
+            "type": "logger",
+            "stage": "eval",
+            "log_file": "outputs/evaluate.log"
+        },
+        "checkpoint": {
+            "type": "checkpoint",
+            "stage": "train"
+        }
+    }
+    items = merge_component_config(defaults, config or {})
+    for name, item in items.items():
+        if not item.get("enabled", True):
+            continue
+        callback_type, _, params = _resolve_component(item, CALLBACKS)
+        items[name] = {"type": callback_type, **params}
+    return items
+
+
+def build_callbacks(config = None, stage = None, classes = None, visualization = None,
+                    *, directory = None, **kwargs):
+    """
+        只创建当前阶段的回调，曲线和检测结果共用一个可视化回调
+    """
     if stage not in (None, "train", "eval"):
         raise ValueError("回调阶段必须为 train 或 eval")
 
-    result = []
-    for item in config:
-        params = ConfigManager.component_config("callbacks", item)
+    result = {}
+    for name, params in build_callback_config(config).items():
         if not params.pop("enabled", True):
             continue
 
-        name = params.pop("type")
+        callback_type = params.pop("type")
         callback_stage = params.pop("stage", "train")
         if callback_stage not in ("train", "eval"):
             raise ValueError(f"{name} 的 stage 必须为 train 或 eval")
         if stage is not None and callback_stage != stage:
             continue
 
-        component = CALLBACKS.get(name)
+        component = CALLBACKS.get(callback_type)
         supported_stage = getattr(component, "supported_stage", None)
         if supported_stage is not None and callback_stage != supported_stage:
             raise ValueError(f"{name} 回调仅支持 {supported_stage} 阶段")
 
         params.update(kwargs)
-        result.append(component(**params))
+        params = _resolve_output_paths(params, directory)
+        result[name] = component(**params)
 
     if visualization:
-        renderers = build_renderers(visualization, stage, classes)
+        renderers = build_renderers(visualization, stage, classes, directory = directory)
         if renderers:
             component = CALLBACKS.get("visualization")
-            result.append(component(renderers))
+            result["visualization"] = component(renderers)
     return result

@@ -12,6 +12,9 @@ outputs/
 **/checkpoints/
 **/pretrained/
 **/samples/
+!/engine/runners/samples/
+/engine/runners/samples/*
+!/engine/runners/samples/*.py
 **/results/
 **/diagnostics/
 **/logs/

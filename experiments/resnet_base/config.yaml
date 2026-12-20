@@ -1,35 +1,30 @@
 # train 只训练，eval 只评测，train_eval 训练后评测
 run_mode: train
 
-# Resnet18
+task:
+  type: ClassificationTask
+
+# —————————————————————————————————————————— ResNet18 ————————————————————————————————————————
 models:
   resnet:
-    type: resnet
+    type: ResNet18
 
     stem:
       type: ConvBlock
-      in_channels: 3
-      out_channels: 64
-      norm: BatchNorm2d
-
-    backbone:
-      block:
-        type: BasicBlock
-      channels: [64, 128, 256, 512]
-      layers: [2, 2, 2, 2]
-      strides: [1, 2, 2, 2]
+      kernel_size: 3
+      stride: 1
+      padding: 1
+      pool: false
 
     head:
       type: ClassificationHead
-      in_features: 512
       num_classes: 10
       pool:
         type: AdaptiveAvgPool2d
         output_size: 1
 
-data_manager:
-  image_only: true
-
+# —————————————————————————————————————————— CIFAR-10 数据集 ————————————————————————————————————————
+data:
   train_datasets:
     - type: cifar10
       data_dir: datasets/data/cifar10

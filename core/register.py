@@ -32,6 +32,9 @@ class Registry:
 
         raise KeyError(f"{self.name} 中找不到组件 {name!r}")
 
+    def __contains__(self, name):
+        return name in self._modules
+
 
 MODULES = Registry("modules", "torch.nn")
 ACTIVATIONS = Registry("activations", "torch.nn")
@@ -39,6 +42,7 @@ POOLINGS = Registry("poolings", "torch.nn")
 NORMS = Registry("norms", "torch.nn")
 METRICS = Registry("metrics")
 MODELS = Registry("models", "torchvision.models")
+TASKS = Registry("tasks")
 DATASETS = Registry("datasets", "torchvision.datasets")
 SPLITTERS = Registry("splitters")
 COLLATES = Registry("collates")

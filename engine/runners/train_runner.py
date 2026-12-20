@@ -5,36 +5,22 @@ from .base_runner import BaseRunner
 
 class TrainRunner(BaseRunner):
     """
-        训练流程需要的参数
-        模型
-        优化器
-        训练数据集
-        验证数据集，
-        调度器
-        训练设备
-        保存权重等回调
+        从数据管理器获取训练和验证加载器，按轮次执行训练、验证和样本推理
     """
 
     def __init__(self,
                  task,
                  optimizer,
-                 train_loader,
-                 val_loader = None,
+                 data_manager,
                  scheduler = None,
                  *, device,
-                 callbacks = None,
                  config = None,
                  callback_manager = None):
 
-        super().__init__(
-            task, device, callbacks = callbacks,
-            callback_manager = callback_manager
-        )
+        super().__init__(task, device, data_manager, callback_manager = callback_manager)
         self.config = config
         self.optimizer = optimizer
         self.scheduler = scheduler
-        self.train_loader = train_loader
-        self.val_loader = val_loader
         self.loss_tracker = LossTracker()
         self.val_loss = None
         self.val_metrics = {}
@@ -53,45 +39,42 @@ class TrainRunner(BaseRunner):
         self.task.train()
         self.loss_tracker.reset()
 
-        for index, batch in enumerate(self.train_loader):
+        for index, batch in enumerate(self.data_manager.get("train")):
             with self._batch_context(index, batch):
                 self.optimizer.zero_grad()
                 result = self.task.training_step(self.batch)
 
-                # 兼容多个损失，只用主损失反向传播
+                # 累计各项损失，只用主损失反向传播
                 losses = self.loss_tracker.update(result)
                 loss = losses["loss"]
                 loss.backward()
                 self.optimizer.step()
 
-                self.batch_loss = loss.item()
-
         self.train_losses = self.loss_tracker.compute()
-        self.train_loss = self.train_losses["loss"]
-        return self.train_loss
+        return self.train_losses["loss"]
 
     @torch.no_grad()
     def validate(self):
         """
             验证模型
         """
-        if self.val_loader is None:
+        val_loader = self.data_manager.loaders.get("val")
+        if val_loader is None:
             return None
 
         self.task.eval()
         self.task.reset_metrics()
         self.loss_tracker.reset()
 
-        for batch in self.val_loader:
+        for batch in val_loader:
             batch = self._move_batch(batch)
 
             result = self.task.validation_step(batch)
             self.loss_tracker.update(result)
 
         self.val_losses = self.loss_tracker.compute()
-        self.val_loss = self.val_losses["loss"]
         self.val_metrics = self.task.compute_metrics()
-        return self.val_loss
+        return self.val_losses["loss"]
 
     @torch.inference_mode()
     def _run_fixed_samples(self):
@@ -106,8 +89,9 @@ class TrainRunner(BaseRunner):
         """
             完整的训练过程，参数epoch个数，多少epoch验证一次
         """
-        self.epochs = epochs
-        with self._session("train", self.train_loader, self.val_loader):
+        train_loader = self.data_manager.get("train")
+        val_loader = self.data_manager.loaders.get("val")
+        with self._session("train", train_loader, val_loader):
             self.callback_manager.call("on_train_begin", self)
 
             for epoch in range(self.epoch + 1, epochs + 1):
@@ -135,10 +119,16 @@ class TrainRunner(BaseRunner):
             恢复任务和训练状态，从已完成轮次的下一轮继续训练
         """
         checkpoint = self.task.load_checkpoint(path)
+        self.restore_training_state(checkpoint)
+
+    def restore_training_state(self, checkpoint):
+        """
+            从已读取的断点恢复训练进度
+        """
         self.optimizer.load_state_dict(checkpoint["optimizer"])
 
         if self.scheduler is not None and checkpoint["scheduler"] is not None:
             self.scheduler.load_state_dict(checkpoint["scheduler"])
 
         self.epoch = checkpoint["epoch"]
-        self.best_val_loss = checkpoint.get("best_val_loss", float("inf"))
+        self.best_val_loss = checkpoint["best_val_loss"]
