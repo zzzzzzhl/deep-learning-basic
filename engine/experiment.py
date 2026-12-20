@@ -6,8 +6,9 @@ from core import builder
 from utils import get_device
 from .runners import TrainRunner, EvalRunner
 
+
 """
-—————————————————————————————————————————— 实验入口 ————————————————————————————————————————
+—————————————————————————————————————————— 实验入口 ——————————————————————————————————————————
 """
 
 class Experiment:
@@ -30,91 +31,21 @@ class Experiment:
         self.data_manager = None
         self.trainer = None
 
-    def load_pretrained(self):
-        self.model_manager.load_pretrained(self.config.get("pretrained") or {})
-
-    def load_checkpoint(self, checkpoint_path=None):
-        """独立评测时加载完整任务权重。"""
-        if checkpoint_path is None:
-            checkpoint_path = self.config["evaluator"]["checkpoint_path"]
-        if not checkpoint_path:
-            raise ValueError("独立评测需要配置 evaluator.checkpoint_path 或传入权重路径")
-
-        self._restore_checkpoint(checkpoint_path)
-        return checkpoint_path
-
-    def _restore_checkpoint(self, path):
+    def execute(self):
         """
-            构建数据加载器前恢复任务权重和归一化参数
+            根据运行模式选择只训练、只评测或训练后评测
         """
-        checkpoint = self.task.load_checkpoint(path)
-        data = self.config["data"]
-        normalize = checkpoint.get("normalize")
-        if data.get("normalize") != normalize:
-            data["normalize"] = normalize
-            if self.data_manager is not None and "test" in self.data_manager.loaders:
-                self.data_manager.remove("test")
-        return checkpoint
+        mode = self.config["run_mode"]
+        if mode not in ("train", "eval", "train_eval"):
+            raise ValueError(f"不支持的 run_mode：{mode}，请选择 train、eval 或 train_eval")
 
-    def build_optimizer(self):
-        config = self.config["optimizer"]
-        optimizer = builder.build_optimizer(config, self.task.parameters())
-        defaults = getattr(optimizer, "defaults", {})
-        if isinstance(config, dict) and "lr" in defaults:
-            config.setdefault("lr", defaults["lr"])
-        return optimizer
+        if mode == "eval":
+            return self.evaluate(self.config["evaluator"]["checkpoint_path"])
 
-    def build_scheduler(self):
-        return builder.build_scheduler(self.config.get("scheduler"), self.optimizer)
-
-    def prepare_stage(self, stage, loader):
-        """
-            准备任务的阶段钩子，返回当前运行器使用的回调管理器
-        """
-        visualization = self.config["visualization"]
-        directory = self.config_path.parent
-        builder.build_hook_manager(visualization, stage, self.task, directory = directory)
-        return builder.build_callback_manager(
-            self.config.get("callbacks"),
-            stage = stage,
-            visualization = visualization,
-            classes = get_classes(loader.dataset),
-            directory = directory
-        )
-
-    def build_trainer(self):
-        return TrainRunner(
-            task = self.task,
-            optimizer = self.optimizer,
-            data_manager = self.data_manager,
-            scheduler = self.scheduler,
-            device = self.device,
-            callback_manager = self.train_callback_manager,
-            config = self.config
-        )
-
-    def build_evaluator(self, checkpoint_path = None):
-        return EvalRunner(
-            task = self.task,
-            device = self.device,
-            data_manager = self.data_manager,
-            callback_manager = self.eval_callback_manager,
-            config = self.config,
-            checkpoint_path = checkpoint_path
-        )
-
-    def evaluate(self, checkpoint_path=None):
-        """独立评测读取权重，训练后直接评测当前模型。"""
-        if self.trainer is None or checkpoint_path is not None:
-            checkpoint_path = self.load_checkpoint(checkpoint_path)
-
-        eval_args = self.config["evaluator"].copy()
-        eval_args.pop("checkpoint_path")
-        self.data_manager = builder.build_data_manager(self.config["data"], "test", self.data_manager)
-        self.eval_callback_manager = self.prepare_stage("eval", self.data_manager.get("test"))
-
-        self.evaluator = self.build_evaluator(checkpoint_path)
-        return self.evaluator.evaluate(**eval_args)
+        trainer = self.train()
+        if mode == "train_eval":
+            return self.evaluate()
+        return trainer
 
     def train(self):
         # 从头训练时按配置加载预训练权重
@@ -149,18 +80,92 @@ class Experiment:
         self.trainer = trainer
         return trainer
 
-    def execute(self):
-        """
-            根据运行模式选择只训练、只评测或训练后评测
-        """
-        mode = self.config["run_mode"]
-        if mode not in ("train", "eval", "train_eval"):
-            raise ValueError(f"不支持的 run_mode：{mode}，请选择 train、eval 或 train_eval")
+    def evaluate(self, checkpoint_path=None):
+        """独立评测读取权重，训练后直接评测当前模型。"""
+        if self.trainer is None or checkpoint_path is not None:
+            checkpoint_path = self.load_checkpoint(checkpoint_path)
 
-        if mode == "eval":
-            return self.evaluate(self.config["evaluator"]["checkpoint_path"])
+        eval_args = self.config["evaluator"].copy()
+        eval_args.pop("checkpoint_path")
+        self.data_manager = builder.build_data_manager(self.config["data"], "test", self.data_manager)
+        self.eval_callback_manager = self.prepare_stage("eval", self.data_manager.get("test"))
 
-        trainer = self.train()
-        if mode == "train_eval":
-            return self.evaluate()
-        return trainer
+        self.evaluator = self.build_evaluator(checkpoint_path)
+        return self.evaluator.evaluate(**eval_args)
+
+    def load_pretrained(self):
+        self.model_manager.load_pretrained(self.config.get("pretrained") or {})
+
+    def load_checkpoint(self, checkpoint_path=None):
+        """独立评测时加载完整任务权重。"""
+        if checkpoint_path is None:
+            checkpoint_path = self.config["evaluator"]["checkpoint_path"]
+        if not checkpoint_path:
+            raise ValueError("独立评测需要配置 evaluator.checkpoint_path 或传入权重路径")
+
+        self._restore_checkpoint(checkpoint_path)
+        return checkpoint_path
+
+    def _restore_checkpoint(self, path):
+        """
+            构建数据加载器前恢复任务权重和归一化参数
+        """
+        checkpoint = self.task.load_checkpoint(path)
+        data = self.config["data"]
+        normalize = checkpoint.get("normalize")
+        if data.get("normalize") != normalize:
+            data["normalize"] = normalize
+            if self.data_manager is not None and "test" in self.data_manager.loaders:
+                self.data_manager.remove("test")
+        return checkpoint
+
+    def prepare_stage(self, stage, loader):
+        """
+            准备任务的阶段钩子，返回当前运行器使用的回调管理器
+        """
+        visualization = self.config["visualization"]
+        directory = self.config_path.parent
+        builder.build_hook_manager(
+            visualization, stage, self.task,
+            directory = directory,
+            normalize = self.config["data"].get("normalize")
+        )
+        return builder.build_callback_manager(
+            self.config.get("callbacks"),
+            stage = stage,
+            visualization = visualization,
+            classes = get_classes(loader.dataset),
+            directory = directory
+        )
+
+    def build_optimizer(self):
+        config = self.config["optimizer"]
+        optimizer = builder.build_optimizer(config, self.task.parameters())
+        defaults = getattr(optimizer, "defaults", {})
+        if isinstance(config, dict) and "lr" in defaults:
+            config.setdefault("lr", defaults["lr"])
+        return optimizer
+
+    def build_scheduler(self):
+        return builder.build_scheduler(self.config.get("scheduler"), self.optimizer)
+
+    def build_trainer(self):
+        return TrainRunner(
+            task = self.task,
+            optimizer = self.optimizer,
+            data_manager = self.data_manager,
+            scheduler = self.scheduler,
+            device = self.device,
+            callback_manager = self.train_callback_manager,
+            config = self.config
+        )
+
+    def build_evaluator(self, checkpoint_path = None):
+        return EvalRunner(
+            task = self.task,
+            device = self.device,
+            data_manager = self.data_manager,
+            callback_manager = self.eval_callback_manager,
+            config = self.config,
+            checkpoint_path = checkpoint_path
+        )

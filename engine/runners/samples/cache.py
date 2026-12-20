@@ -8,7 +8,7 @@ from .utils import get_batch_sample, prepare_sample
 
 
 """
-—————————————————————————————————————————— 固定样本缓存 ————————————————————————————————————————
+—————————————————————————————————————————— 固定样本缓存 ——————————————————————————————————————————
 """
 
 class FixedSampleCache:
@@ -41,23 +41,6 @@ class FixedSampleCache:
             random.setstate(python_state)
             np.random.set_state(numpy_state)
 
-    def _load_samples(self, loader):
-        indices = set()
-        for group in self.indices.values():
-            indices.update(group)
-        indices = sorted(indices)
-
-        for start in range(0, len(indices), self.batch_size):
-            group = indices[start:start + self.batch_size]
-            items = []
-            for index in group:
-                items.append(loader.dataset[index])
-            batch = loader.collate_fn(items)
-            for position, index in enumerate(group):
-                sample = get_batch_sample(batch, position)
-                value, target = prepare_sample(sample, copy = True)
-                self.samples[index] = (index, value, target)
-
     def batches(self, configs, collate_inputs = default_collate):
         """
             合并本轮需要的固定样本，同一份输入只参与一次推理
@@ -82,3 +65,20 @@ class FixedSampleCache:
                 for name in requests[index]:
                     selected.setdefault(name, {})[position] = sample
             yield collate_inputs(inputs), selected
+
+    def _load_samples(self, loader):
+        indices = set()
+        for group in self.indices.values():
+            indices.update(group)
+        indices = sorted(indices)
+
+        for start in range(0, len(indices), self.batch_size):
+            group = indices[start:start + self.batch_size]
+            items = []
+            for index in group:
+                items.append(loader.dataset[index])
+            batch = loader.collate_fn(items)
+            for position, index in enumerate(group):
+                sample = get_batch_sample(batch, position)
+                value, target = prepare_sample(sample, copy = True)
+                self.samples[index] = (index, value, target)

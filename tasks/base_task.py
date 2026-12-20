@@ -18,13 +18,59 @@ class BaseTask(nn.Module, ABC):
         self.output_indices = []
         self.outputs = None
 
-    def load_checkpoint(self, path, device = "cpu"):
+    @abstractmethod
+    def forward(self, x):
+        pass
+
+    @abstractmethod
+    def training_step(self, batch):
+        pass
+
+    @abstractmethod
+    def validation_step(self, batch):
+        pass
+
+    def reset_metrics(self):
         """
-            恢复任务参数，返回断点供训练流程恢复优化器和调度器
+            每轮验证开始前重置指标计数
         """
-        checkpoint = load_checkpoint(path, device)
-        self.load_state_dict(checkpoint["task"])
-        return checkpoint
+        pass
+
+    def compute_metrics(self):
+        """
+            验证结束后计算各项指标，默认返回空字典
+        """
+        return {}
+
+    def on_test_start(self):
+        pass
+
+    def test_step(self, batch):
+        raise NotImplementedError
+
+    def on_test_end(self):
+        pass
+
+    @contextmanager
+    def evaluation_mode(self):
+        """
+            临时切换到评测模式，退出时恢复每个子模块原有的状态
+        """
+        states = {}
+        for module in self.modules():
+            states[module] = module.training
+        try:
+            self.eval()
+            yield
+        finally:
+            for module, training in states.items():
+                module.training = training
+
+    def inference_step(self, inputs):
+        """
+            对输入样本执行推理，不计算损失或累计指标
+        """
+        self(inputs)
 
     def get_model(self, name = None):
         """
@@ -33,6 +79,14 @@ class BaseTask(nn.Module, ABC):
         if name is None or name == getattr(self, "model_name", None):
             return getattr(self, "model", self)
         return self.get_submodule(name)
+
+    def load_checkpoint(self, path, device = "cpu"):
+        """
+            恢复任务参数，返回断点供训练流程恢复优化器和调度器
+        """
+        checkpoint = load_checkpoint(path, device)
+        self.load_state_dict(checkpoint["task"])
+        return checkpoint
 
     def register_hook(self, name, hook, model = None, layer = None, stage = None):
         """
@@ -80,27 +134,6 @@ class BaseTask(nn.Module, ABC):
         for _, hook in self.hook_manager.sample_hooks():
             hook.flush(event)
 
-    @contextmanager
-    def evaluation_mode(self):
-        """
-            临时切换到评测模式，退出时恢复每个子模块原有的状态
-        """
-        states = {}
-        for module in self.modules():
-            states[module] = module.training
-        try:
-            self.eval()
-            yield
-        finally:
-            for module, training in states.items():
-                module.training = training
-
-    def inference_step(self, inputs):
-        """
-            对输入样本执行推理，不计算损失或累计指标
-        """
-        self(inputs)
-
     def prepare_outputs(self, positions):
         """
             记录本次需要保留预测结果的批内位置
@@ -119,36 +152,3 @@ class BaseTask(nn.Module, ABC):
     def clear_outputs(self):
         self.output_indices = []
         self.outputs = None
-
-    @abstractmethod
-    def forward(self, x):
-        pass
-
-    @abstractmethod
-    def training_step(self, batch):
-        pass
-
-    @abstractmethod
-    def validation_step(self, batch):
-        pass
-
-    def reset_metrics(self):
-        """
-            每轮验证开始前重置指标计数
-        """
-        pass
-
-    def compute_metrics(self):
-        """
-            验证结束后计算各项指标，默认返回空字典
-        """
-        return {}
-
-    def on_test_start(self):
-        pass
-
-    def test_step(self, batch):
-        raise NotImplementedError
-
-    def on_test_end(self):
-        pass

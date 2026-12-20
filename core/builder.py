@@ -12,7 +12,7 @@ from .register import (
 
 
 """
-——————————————————————————————————————————  核心构造类 ————————————————————————————————————————
+—————————————————————————————————————————— 通用组件构建 ——————————————————————————————————————————
 """
 
 def build_from_config(config, registry, **kwargs):
@@ -24,6 +24,7 @@ def build_from_config(config, registry, **kwargs):
     config.update(kwargs)
     return component(**config)
 
+
 def build_components(configs, registry, **kwargs):
     """
        循环识别里面多个模型
@@ -33,6 +34,72 @@ def build_components(configs, registry, **kwargs):
         components[name] = build_from_config(config, registry, **kwargs)
     return components
 
+
+def build_callable(config, registry, **kwargs):
+    """
+        未配置时返回 None，已配置时构建可调用对象
+    """
+    if config is None:
+        return None
+
+    name, component, params = _resolve_component(config, registry)
+    params.update(kwargs)
+
+    if inspect.isfunction(component):
+        return partial(component, **params)
+
+    instance = component(**params)
+    if not callable(instance):
+        raise TypeError(f"{name} 必须是可调用对象")
+    return instance
+
+
+"""
+—————————————————————————————————————————— 组件配置与参数解析 ——————————————————————————————————————————
+"""
+
+def merge_component_config(defaults, config):
+    """
+        保留相同组件的默认参数，允许单独替换子模块
+    """
+    return Config.merge_config(_component_defaults(defaults, config), config)
+
+
+def _component_defaults(defaults, config):
+    """
+        替换组件类型时，不继承原组件的参数
+    """
+    if not isinstance(defaults, dict) or not isinstance(config, dict):
+        return defaults
+    if "type" in defaults and "type" in config and defaults["type"] != config["type"]:
+        return {}
+
+    params = defaults.copy()
+    for key, value in config.items():
+        if key in defaults and isinstance(value, dict):
+            params[key] = _component_defaults(defaults[key], value)
+    return params
+
+
+def _resolve_component(config, registry):
+    """
+        根据名称找到组件，合并该组件自己提供的默认参数
+    """
+    if isinstance(config, str):
+        config = {"type": config}
+
+    params = config.copy()
+    name = params.pop("type")
+    component = registry.get(name)
+    defaults = getattr(component, "default_config", None)
+    if defaults is not None:
+        params = merge_component_config(defaults, params)
+    return name, component, params
+
+
+"""
+—————————————————————————————————————————— 网络层组装与维度推算 ——————————————————————————————————————————
+"""
 
 def build_layer(config, in_channels = None):
     """
@@ -75,48 +142,6 @@ def build_layers(configs, in_channels = None):
     return layers, channels
 
 
-"""
-—————————————————————————————————————————— 多个模块传入直接封装成ModuList ————————————————————————————————————————
-"""
-
-def _component_defaults(defaults, config):
-    """
-        替换组件类型时，不继承原组件的参数
-    """
-    if not isinstance(defaults, dict) or not isinstance(config, dict):
-        return defaults
-    if "type" in defaults and "type" in config and defaults["type"] != config["type"]:
-        return {}
-
-    params = defaults.copy()
-    for key, value in config.items():
-        if key in defaults and isinstance(value, dict):
-            params[key] = _component_defaults(defaults[key], value)
-    return params
-
-
-def merge_component_config(defaults, config):
-    """
-        保留相同组件的默认参数，允许单独替换子模块
-    """
-    return Config.merge_config(_component_defaults(defaults, config), config)
-
-
-def _resolve_component(config, registry):
-    """
-        根据名称找到组件，合并该组件自己提供的默认参数
-    """
-    if isinstance(config, str):
-        config = {"type": config}
-
-    params = config.copy()
-    name = params.pop("type")
-    component = registry.get(name)
-    defaults = getattr(component, "default_config", None)
-    if defaults is not None:
-        params = merge_component_config(defaults, params)
-    return name, component, params
-
 def _set_channels(component, params, channels, names, config = None):
     """
         按构造函数的参数名补齐输入维度，用户配置优先于推算值和默认值
@@ -142,6 +167,7 @@ def _set_channels(component, params, channels, names, config = None):
                 params[name] = channels
             return
 
+
 def _output_channels(layer, params, channels):
     """
         获取一层输出通道，给下一层用
@@ -154,7 +180,7 @@ def _output_channels(layer, params, channels):
 
 
 """
-—————————————————————————————————————————— 具体业务封装 ————————————————————————————————————————
+—————————————————————————————————————————— 网络层与指标构建 ——————————————————————————————————————————
 """
 
 def build_activation(activation):
@@ -198,27 +224,8 @@ def build_metrics(configs):
     return metrics
 
 
-def build_callable(config, registry, **kwargs):
-    """
-        未配置时返回 None，已配置时构建可调用对象
-    """
-    if config is None:
-        return None
-
-    name, component, params = _resolve_component(config, registry)
-    params.update(kwargs)
-
-    if inspect.isfunction(component):
-        return partial(component, **params)
-
-    instance = component(**params)
-    if not callable(instance):
-        raise TypeError(f"{name} 必须是可调用对象")
-    return instance
-
-
 """
-—————————————————————————————————————————— 实验配置 ————————————————————————————————————————
+—————————————————————————————————————————— 实验配置 ——————————————————————————————————————————
 """
 
 def build_config(config_path, overrides = None):
@@ -274,7 +281,7 @@ def build_data_config(config = None):
 
 
 """
-—————————————————————————————————————————— 管理器构建 ————————————————————————————————————————
+—————————————————————————————————————————— 管理器构建 ——————————————————————————————————————————
 """
 
 def build_model_manager(config):
@@ -317,12 +324,12 @@ def build_callback_manager(config, stage, **kwargs):
     return CallbackManager(callbacks)
 
 
-def build_hook_manager(visualization, stage, task, *, directory = None):
+def build_hook_manager(visualization, stage, task, *, directory = None, normalize = None):
     """
         复用任务的钩子管理器，只更新当前阶段的注册信息
     """
     manager = task.hook_manager
-    hooks = build_hooks(visualization, stage, directory = directory)
+    hooks = build_hooks(visualization, stage, directory = directory, normalize = normalize)
     manager.clear_stage(stage)
     for name, hook in hooks.items():
         task.register_hook(name, hook, stage = stage)
@@ -331,13 +338,19 @@ def build_hook_manager(visualization, stage, task, *, directory = None):
 
 
 """
-—————————————————————————————————————————— 模型组成的封装 ————————————————————————————————————————
+—————————————————————————————————————————— 模型、任务与优化器 ——————————————————————————————————————————
 """
 
 def build_models(config, **kwargs):
     import models
 
     return build_components(config, MODELS, **kwargs)
+
+
+def build_module(config, **kwargs):
+    import models
+
+    return build_from_config(config, MODULES, **kwargs)
 
 
 def build_task(config, model_manager):
@@ -347,12 +360,6 @@ def build_task(config, model_manager):
     from tasks import create_task
 
     return create_task(config, model_manager)
-
-
-def build_module(config, **kwargs):
-    import models
-
-    return build_from_config(config, MODULES, **kwargs)
 
 
 def build_loss(config, **kwargs):
@@ -374,39 +381,9 @@ def build_scheduler(config, optimizer):
     return build_from_config(config, SCHEDULERS, optimizer=optimizer)
 
 
-def _resolve_output_paths(config, directory):
-    """
-        按实验目录解析日志和输出路径，保留配置中的原始路径
-    """
-    params = config.copy()
-    if directory is None:
-        return params
-
-    for key in ("log_file", "save_dir"):
-        if params.get(key) is not None:
-            params[key] = str(Path(directory) / params[key])
-    return params
-
-
 """
-—————————————————————————————————————————— 可视化组件 ————————————————————————————————————————
+—————————————————————————————————————————— 可视化配置与样本选择 ——————————————————————————————————————————
 """
-
-def build_renderer(config, **kwargs):
-    """
-        直接使用传入的绘图函数，或根据注册名称和配置创建绘图函数
-    """
-    if callable(config):
-        return config
-
-    name = config if isinstance(config, str) else config["type"]
-    if name == "feature_map":
-        import tasks
-    elif name in ("curve_grid", "detection"):
-        import callbacks
-
-    return build_callable(config, RENDERERS, **kwargs)
-
 
 def build_visualization_config(config = None):
     """
@@ -480,7 +457,11 @@ def _build_sample_config(config):
     return Config.merge_config(defaults, config)
 
 
-def build_hooks(visualization, stage, *, directory = None):
+"""
+—————————————————————————————————————————— 钩子与绘图函数 ——————————————————————————————————————————
+"""
+
+def build_hooks(visualization, stage, *, directory = None, normalize = None):
     """
         单独构建当前阶段的特征图钩子，普通钩子也可以直接通过任务注册
     """
@@ -494,6 +475,9 @@ def build_hooks(visualization, stage, *, directory = None):
             continue
         config = _resolve_output_paths(item, directory)
         renderer = build_renderer(config["renderer"])
+        # 需要还原输入图片的绘图函数复用数据集的归一化参数
+        if normalize is not None and "normalize" in inspect.signature(renderer).parameters:
+            renderer = partial(renderer, normalize = normalize)
         hooks[name] = FeatureMapHook(config, renderer)
     return hooks
 
@@ -522,8 +506,24 @@ def build_renderers(visualization, stage, classes = None, *, directory = None):
     return renderers
 
 
+def build_renderer(config, **kwargs):
+    """
+        直接使用传入的绘图函数，或根据注册名称和配置创建绘图函数
+    """
+    if callable(config):
+        return config
+
+    name = config if isinstance(config, str) else config["type"]
+    if name in ("feature_map", "attention_map"):
+        import tasks
+    elif name in ("curve_grid", "detection"):
+        import callbacks
+
+    return build_callable(config, RENDERERS, **kwargs)
+
+
 """
-—————————————————————————————————————————— 回调组件 ————————————————————————————————————————
+—————————————————————————————————————————— 回调配置与构建 ——————————————————————————————————————————
 """
 
 def build_callback_config(config = None):
@@ -592,3 +592,21 @@ def build_callbacks(config = None, stage = None, classes = None, visualization =
             component = CALLBACKS.get("visualization")
             result["visualization"] = component(renderers)
     return result
+
+
+"""
+—————————————————————————————————————————— 输出路径解析 ——————————————————————————————————————————
+"""
+
+def _resolve_output_paths(config, directory):
+    """
+        按实验目录解析日志和输出路径，保留配置中的原始路径
+    """
+    params = config.copy()
+    if directory is None:
+        return params
+
+    for key in ("log_file", "save_dir"):
+        if params.get(key) is not None:
+            params[key] = str(Path(directory) / params[key])
+    return params

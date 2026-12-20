@@ -1,3 +1,7 @@
+"""
+—————————————————————————————————————————— 权重名称映射 ——————————————————————————————————————————
+"""
+
 def map_layers(state_dict, layers):
     """
         根据层名称映射该层下的所有参数
@@ -30,6 +34,29 @@ def map_layers(state_dict, layers):
 
     return weights
 
+
+def match_layers(model, state_dict, match_mode = "shape"):
+    """
+        生成源层到目标层的映射关系
+        order：按层顺序匹配
+        shape：按参数名称和形状匹配
+    """
+    source_layers = get_layer_shapes(state_dict)
+    target_layers = get_layer_shapes(model.state_dict())
+
+    if match_mode == "order":
+        return _match_by_order(source_layers, target_layers)
+
+    if match_mode == "shape":
+        return _match_by_shape(source_layers, target_layers)
+
+    raise ValueError(f"不支持的权重匹配方式：{match_mode}")
+
+
+"""
+—————————————————————————————————————————— 层参数与匹配规则 ——————————————————————————————————————————
+"""
+
 def get_layer_shapes(state_dict):
     """
         获取每一层的参数名称和形状
@@ -42,6 +69,7 @@ def get_layer_shapes(state_dict):
         layers.setdefault(layer_name, {})[param_name] = value.shape
 
     return layers
+
 
 def _match_by_order(source_layers, target_layers):
     """
@@ -68,6 +96,7 @@ def _match_by_order(source_layers, target_layers):
 
     return mapping
 
+
 def _match_by_shape(source_layers, target_layers):
     """
         根据参数名称和形状寻找唯一匹配的源层
@@ -92,20 +121,3 @@ def _match_by_shape(source_layers, target_layers):
         mapping[source] = target
 
     return mapping
-
-def match_layers(model, state_dict, match_mode = "shape"):
-    """
-        生成源层到目标层的映射关系
-        order：按层顺序匹配
-        shape：按参数名称和形状匹配
-    """
-    source_layers = get_layer_shapes(state_dict)
-    target_layers = get_layer_shapes(model.state_dict())
-
-    if match_mode == "order":
-        return _match_by_order(source_layers, target_layers)
-
-    if match_mode == "shape":
-        return _match_by_shape(source_layers, target_layers)
-
-    raise ValueError(f"不支持的权重匹配方式：{match_mode}")

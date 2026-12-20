@@ -14,8 +14,9 @@ __all__ = [
     "detection_resize", "detection_random_scale", "detection_random_translate",
 ]
 
+
 """
-—————————————————————————————————————————— 数据预处理库，所有的数据变换等都可以放在这里 ————————————————————————————————————————
+—————————————————————————————————————————— 预处理流程组装 ——————————————————————————————————————————
 """
 
 def build_transform(configs, normalize = None):
@@ -28,6 +29,13 @@ def build_transform(configs, normalize = None):
     steps = []
     for config in configs:
         name = config if isinstance(config, str) else config["type"]
+        if name == "RandomChoice" and name not in TRANSFORMS:
+            # 候选变换已分别处理图片和标注，每次取样时随机执行其中一个
+            choices = build_transform(config["transforms"], normalize)
+            step = builder.build_callable(config, TRANSFORMS, transforms = choices.transforms)
+            steps.append(step)
+            continue
+
         if name == "Normalize":
             # 保留显式配置，切换权重时不修改原始变换列表
             config = {"type": name} if isinstance(config, str) else config.copy()
@@ -46,7 +54,7 @@ def build_transform(configs, normalize = None):
 
 
 """
-—————————————————————————————————————————— 通用变换内容 ————————————————————————————————————————
+—————————————————————————————————————————— 通用数据变换 ——————————————————————————————————————————
 """
 
 def image_transform(sample, transform, **kwargs):
@@ -153,8 +161,9 @@ def random_saturation(image, max_factor):
     factor = _random_factor(max_factor)
     return image_transform(image, _adjust_saturation, factor = factor)
 
+
 """
-—————————————————————————————————————————— 检测的变换 ————————————————————————————————————————
+—————————————————————————————————————————— 同步变换图片和检测框 ——————————————————————————————————————————
 """
 
 @TRANSFORMS.register("DetectionResize")
@@ -201,8 +210,9 @@ def detection_random_translate(sample, max_ratio):
     dx, dy = _sample_translation(image, max_ratio)
     return _detection_affine(sample, 1, dx, dy)
 
+
 """
-—————————————————————————————————————————— 内部辅助函数 ————————————————————————————————————————
+—————————————————————————————————————————— 内部辅助函数 ——————————————————————————————————————————
 """
 
 def _add_noise(data, std, mean):

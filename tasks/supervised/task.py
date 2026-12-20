@@ -26,6 +26,14 @@ class SupervisedTask(BaseTask):
     def forward(self, x):
         return self.model(x)
 
+    def training_step(self, batch):
+        loss, _ = self._shared_step(batch)
+        return loss
+
+    def validation_step(self, batch):
+        loss, _ = self._shared_step(batch)
+        return loss
+
     def _shared_step(self, batch):
         inputs, targets = batch
 
@@ -37,11 +45,3 @@ class SupervisedTask(BaseTask):
         loss = self.criterion(predictions, targets)
 
         return loss, predictions
-
-    def training_step(self, batch):
-        loss, _ = self._shared_step(batch)
-        return loss
-
-    def validation_step(self, batch):
-        loss, _ = self._shared_step(batch)
-        return loss

@@ -2,7 +2,7 @@ from datasets.selection import check_indices
 
 
 """
-—————————————————————————————————————————— 样本索引选择 ————————————————————————————————————————
+—————————————————————————————————————————— 样本索引选择 ——————————————————————————————————————————
 """
 
 class SampleSelector:
@@ -49,18 +49,8 @@ class SampleSelector:
 
 
 """
-—————————————————————————————————————————— 索引计算与检查 ————————————————————————————————————————
+—————————————————————————————————————————— 批内位置与索引检查 ——————————————————————————————————————————
 """
-
-def _requested_indices(config, mode):
-    """
-        优先使用索引列表，未指定时使用单个 index
-    """
-    indices = config.get(f"{mode}_indices")
-    if indices is None:
-        return [config.get("index", 0)]
-    return indices
-
 
 def select_positions(config, batch_index, start, count):
     """
@@ -103,6 +93,20 @@ def check_selection(config, sample_count, batch_count):
 
     limit = batch_count if mode == "batch" else sample_count
     check_indices(_requested_indices(config, mode), limit, mode)
+
+
+"""
+—————————————————————————————————————————— 内部索引计算 ——————————————————————————————————————————
+"""
+
+def _requested_indices(config, mode):
+    """
+        优先使用索引列表，未指定时使用单个 index
+    """
+    indices = config.get(f"{mode}_indices")
+    if indices is None:
+        return [config.get("index", 0)]
+    return indices
 
 
 def _fixed_indices(config, size, batch_size):

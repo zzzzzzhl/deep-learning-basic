@@ -28,9 +28,34 @@ class TrainRunner(BaseRunner):
         self.best_val_loss = float("inf")
         self.val_epoch = 0
 
-    @property
-    def has_validation_results(self):
-        return self.val_epoch == self.epoch and self.val_loss is not None
+    def fit(self, epochs, val_interval):
+        """
+            完整的训练过程，参数epoch个数，多少epoch验证一次
+        """
+        train_loader = self.data_manager.get("train")
+        val_loader = self.data_manager.loaders.get("val")
+        with self._session("train", train_loader, val_loader):
+            self.callback_manager.call("on_train_begin", self)
+
+            for epoch in range(self.epoch + 1, epochs + 1):
+                self.epoch = epoch
+                self.sample_plan.reset(epoch, epochs)
+
+                self.callback_manager.call("on_epoch_begin", self)
+
+                self.train_loss = self.train_one_epoch()
+
+                if val_interval > 0 and epoch % val_interval == 0:
+                    self.val_loss = self.validate()
+                    self.val_epoch = epoch
+
+                if self.scheduler is not None:
+                    self.scheduler.step()
+
+                self._run_fixed_samples()
+                self._end("on_epoch_end")
+
+            self._end("on_train_end")
 
     def train_one_epoch(self):
         """
@@ -76,6 +101,10 @@ class TrainRunner(BaseRunner):
         self.val_metrics = self.task.compute_metrics()
         return self.val_losses["loss"]
 
+    @property
+    def has_validation_results(self):
+        return self.val_epoch == self.epoch and self.val_loss is not None
+
     @torch.inference_mode()
     def _run_fixed_samples(self):
         """
@@ -84,35 +113,6 @@ class TrainRunner(BaseRunner):
         for inputs, samples in self.sample_plan.fixed_batches():
             with self.task.evaluation_mode(), self._sample_context(samples):
                 self.task.inference_step(self._move_batch(inputs))
-
-    def fit(self, epochs, val_interval):
-        """
-            完整的训练过程，参数epoch个数，多少epoch验证一次
-        """
-        train_loader = self.data_manager.get("train")
-        val_loader = self.data_manager.loaders.get("val")
-        with self._session("train", train_loader, val_loader):
-            self.callback_manager.call("on_train_begin", self)
-
-            for epoch in range(self.epoch + 1, epochs + 1):
-                self.epoch = epoch
-                self.sample_plan.reset(epoch, epochs)
-
-                self.callback_manager.call("on_epoch_begin", self)
-
-                self.train_loss = self.train_one_epoch()
-
-                if val_interval > 0 and epoch % val_interval == 0:
-                    self.val_loss = self.validate()
-                    self.val_epoch = epoch
-
-                if self.scheduler is not None:
-                    self.scheduler.step()
-
-                self._run_fixed_samples()
-                self._end("on_epoch_end")
-
-            self._end("on_train_end")
 
     def load_checkpoint(self, path):
         """

@@ -30,7 +30,7 @@ models:
 
 # —————————————————————————————————————————— CIFAR-100 数据集 ————————————————————————————————————————
 data:
-  batch_size: 8
+  batch_size: 64
 
   train_datasets:
     - type: cifar100
@@ -49,10 +49,36 @@ data:
 
   # 在原始尺寸上做随机增强，再缩放到模型输入尺寸
   train_transform:
+    - type: RandomHorizontalFlip
+      p: 0.5
+
+    # 每次取样时，等概率选择下面一种增强
+    - type: RandomChoice
+      transforms:
+        - type: ColorJitter
+          brightness: 0.5
+        - type: ColorJitter
+          saturation: 0.5
+        - type: ColorJitter
+          contrast: 0.5
+        - type: ColorJitter
+          hue: 0.5
+        - type: RandomRotation
+          degrees: 15
+          expand: true
+          # 图片已经缩放到 [0, 1]，对应原像素值 128
+          fill: 0.5019607843137255
+        - type: ColorJitter
+          brightness: 0.5
+          saturation: 0.5
+          contrast: 0.5
+          hue: 0.5
+        - type: Grayscale
+          num_output_channels: 3
+
     - type: RandomCrop
       size: 32
-      padding: 4
-    - type: RandomHorizontalFlip
+    - type: RandomVerticalFlip
       p: 0.5
     - &resize
       type: Resize
@@ -69,20 +95,34 @@ data:
 # —————————————————————————————————————————— 训练配置 ————————————————————————————————————————
 trainer:
   epochs: &epochs 100
-  val_interval: 10
+  val_interval: &val_interval 5
 
 loss:
   type: CrossEntropyLoss
 
 optimizer:
   type: AdamW
-  lr: 0.0001
+  lr: 0.0003
   weight_decay: 0.05
 
 scheduler:
   type: CosineAnnealingLR
   T_max: *epochs
-  eta_min: 0.000001
+
+# —————————————————————————————————————————— 注意力可视化 ————————————————————————————————————————
+visualization:
+  attention:
+    type: feature_map
+    enabled: true
+    renderer: attention_map
+    split: val
+    interval: *val_interval
+    image_indices: [0, 5, 10]
+    save_dir: outputs/attention/val
+    layers: custom
+    # ViT-B/16 的 12 个编码器块从 0 开始编号
+    layer_names:
+      - backbone.blocks.11.attention.softmax
 
 # —————————————————————————————————————————— 评测配置 ————————————————————————————————————————
 metrics:

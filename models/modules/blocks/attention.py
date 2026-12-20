@@ -3,7 +3,7 @@ from core import MODULES, builder
 
 
 """
-—————————————————————————————————————————— 多头自注意力 ————————————————————————————————————————
+—————————————————————————————————————————— 多头自注意力 ——————————————————————————————————————————
 """
 
 @MODULES.register("MultiHeadSelfAttention")
@@ -20,6 +20,8 @@ class MultiHeadSelfAttention(nn.Module):
 
         self.qkv = nn.Linear(embed_dim, embed_dim * 3, bias = qkv_bias)
 
+        # 单独保留 Softmax 层，方便通过前向钩子读取每个头的注意力权重
+        self.softmax = nn.Softmax(dim = -1)
         self.projection = nn.Linear(embed_dim, embed_dim)
 
     def forward(self, x):
@@ -43,7 +45,7 @@ class MultiHeadSelfAttention(nn.Module):
 
         attention = q @ k.transpose(-2, -1)
         attention = attention / (self.head_dim ** 0.5)
-        attention = attention.softmax(dim = -1)
+        attention = self.softmax(attention)
 
         x = attention @ v
 
@@ -58,7 +60,7 @@ class MultiHeadSelfAttention(nn.Module):
 
 
 """
-—————————————————————————————————————————— 注意力块 ————————————————————————————————————————
+—————————————————————————————————————————— 注意力块 ——————————————————————————————————————————
 """
 
 @MODULES.register("AttentionBlock")

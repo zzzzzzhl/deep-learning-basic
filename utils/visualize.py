@@ -5,8 +5,9 @@ import math
 import torch
 from torchvision.utils import save_image, draw_bounding_boxes
 
+
 """
-—————————————————————————————————————————— 可视化相关组件，所有可视化相关都可以在这里找到 ————————————————————————————————————————
+—————————————————————————————————————————— 训练与验证曲线 ——————————————————————————————————————————
 """
 
 def plot_curve(x, y, title, save_path, xlabel = "Epoch", ylabel = "Value"):
@@ -73,6 +74,11 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
     finally:
         plt.close(figure)
 
+
+"""
+—————————————————————————————————————————— 逐层特征图 ——————————————————————————————————————————
+"""
+
 def plot_feature_maps(image, features, save_path):
     """
         保存一张输入图和对应的各层特征图，features 按层名称组织
@@ -110,6 +116,56 @@ def plot_feature_map(features, save_path, max_channels = None):
         normalize = True,
         scale_each = True
     )
+
+
+"""
+—————————————————————————————————————————— 注意力热力图 ——————————————————————————————————————————
+"""
+
+def plot_attention_maps(image, features, save_path, normalize = None):
+    """
+        对比输入图片、CLS 对各个图像块的注意力和叠加结果
+        features：按层名保存的单张图片注意力权重 [注意力头数, Token 数, Token 数]
+        normalize：预处理使用的 mean 和 std，用于还原图片颜色
+    """
+    directory = Path(save_path)
+    directory.mkdir(parents = True, exist_ok = True)
+
+    image = image.detach().cpu().float().permute(1, 2, 0)
+    if normalize is not None:
+        mean = image.new_tensor(normalize["mean"])
+        std = image.new_tensor(normalize["std"])
+        image = image * std + mean
+    image = image.clamp(0, 1).numpy()
+
+    for name, attention in features.items():
+        weights = _cls_attention(attention)
+        figure, axes = plt.subplots(1, 3, figsize = (12, 4), constrained_layout = True)
+        try:
+            axes[0].imshow(image)
+            axes[0].set_title("Input")
+
+            heatmap = axes[1].imshow(weights, cmap = "hot", vmin = 0, interpolation = "nearest")
+            axes[1].set_title("CLS attention · head average")
+            figure.colorbar(heatmap, ax = axes[1], shrink = 0.8)
+
+            # 叠加图与热力图共用颜色刻度，将每个权重对齐到对应的图像块
+            original = axes[2].imshow(image)
+            axes[2].imshow(
+                weights, cmap = heatmap.cmap, norm = heatmap.norm,
+                extent = original.get_extent(), interpolation = "nearest", alpha = 0.45
+            )
+            axes[2].set_title("Overlay")
+            for axis in axes:
+                axis.set_axis_off()
+            figure.savefig(directory / f"{name}.png", dpi = 150)
+        finally:
+            plt.close(figure)
+
+
+"""
+—————————————————————————————————————————— 检测结果对比 ——————————————————————————————————————————
+"""
 
 def plot_detection(image, target, prediction, classes, save_path):
     """
@@ -160,9 +216,26 @@ def plot_detection(image, target, prediction, classes, save_path):
 
     save_image(result, save_path)
 
+
 """
-—————————————————————————————————————————— 内部绘图函数 ————————————————————————————————————————
+—————————————————————————————————————————— 内部绘图函数 ——————————————————————————————————————————
 """
+
+def _cls_attention(attention):
+    """
+        取各个头的第 0 行，去掉 CLS 自身，对同一图像块的权重取平均
+    """
+    if attention.ndim != 3 or attention.size(1) != attention.size(2):
+        raise ValueError("注意力权重应为 [heads, tokens, tokens]，请挂载到 Softmax 层")
+
+    count = attention.size(-1) - 1
+    size = math.isqrt(count)
+    if size == 0 or size * size != count:
+        raise ValueError("去掉 CLS 后，图像块数量应能排列成正方形")
+
+    weights = attention[:, 0, 1:].detach().float().mean(dim = 0)
+    return weights.reshape(size, size).cpu().numpy()
+
 
 def _curve_columns(rows):
     """
@@ -210,6 +283,7 @@ def _draw_curves(axis, curves):
     axis.grid(axis = "y", alpha = 0.25)
     if len(curves) > 1:
         axis.legend(fontsize = 9, framealpha = 0.9)
+
 
 def _draw_boxes(image, boxes, labels, color = "green"):
     """

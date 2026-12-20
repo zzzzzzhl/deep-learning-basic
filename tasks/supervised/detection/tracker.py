@@ -34,17 +34,6 @@ class DetectionTracker(BaseTracker):
         self.map_correct = []
         self.target_labels = []
 
-    def _update_map(self, predictions, targets, image_size):
-        """
-            按图片匹配，跨批次只保留计算 mAP@50 所需的数据
-        """
-        for prediction, target in zip(predictions, targets, strict = True):
-            correct = detection_matches(prediction, target, image_size, 0.5)
-            self.map_scores.append(prediction["scores"])
-            self.map_labels.append(prediction["labels"])
-            self.map_correct.append(correct)
-            self.target_labels.append(target["labels"])
-
     def update(self, predictions, targets, image_size, map_predictions = None):
         """
             累加一个批次的检测指标计数
@@ -95,3 +84,14 @@ class DetectionTracker(BaseTracker):
                 results[name] = metric(self.tp, self.fp, self.fn)
 
         return results
+
+    def _update_map(self, predictions, targets, image_size):
+        """
+            按图片匹配，跨批次只保留计算 mAP@50 所需的数据
+        """
+        for prediction, target in zip(predictions, targets, strict = True):
+            correct = detection_matches(prediction, target, image_size, 0.5)
+            self.map_scores.append(prediction["scores"])
+            self.map_labels.append(prediction["labels"])
+            self.map_correct.append(correct)
+            self.target_labels.append(target["labels"])

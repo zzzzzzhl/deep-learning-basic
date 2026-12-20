@@ -33,12 +33,6 @@ class DetectionTask(SupervisedTask):
             match_iou_threshold = config["match_iou_threshold"]
         )
 
-    def decode(self, predictions):
-        """
-            默认使用模型直接返回的边界框和类别得分，其他预测格式由子类解码
-        """
-        return predictions
-
     def training_step(self, batch):
         """
             训练和绘图共用一次预测。只对选中的样本做后处理，不参与反向传播和指标累计
@@ -46,32 +40,6 @@ class DetectionTask(SupervisedTask):
         loss, predictions = self._shared_step(batch)
         self._collect_predictions(predictions)
         return loss
-
-    def inference_step(self, inputs):
-        predictions = self(inputs)
-        self._collect_predictions(predictions)
-
-    def _collect_predictions(self, predictions):
-        """
-            训练和固定样本绘图只处理选中的预测框
-        """
-        if self.output_indices:
-            self.outputs = self.postprocess_selected(predictions, self.output_indices)
-
-    def postprocess_selected(self, predictions, output_indices):
-        """
-            仅处理绘图需要的预测框，保留批内位置用于匹配图片
-        """
-        if isinstance(predictions, tuple):
-            boxes, scores = predictions
-            selected = (
-                boxes.detach()[output_indices].cpu(),
-                scores.detach()[output_indices].cpu()
-            )
-        else:
-            selected = predictions.detach()[output_indices].cpu()
-        results = self.postprocess(selected)
-        return dict(zip(output_indices, results, strict = True))
 
     def validation_step(self, batch):
         """
@@ -83,6 +51,10 @@ class DetectionTask(SupervisedTask):
         self._collect_batch(predictions, targets, images.shape[-2:])
 
         return loss
+
+    def inference_step(self, inputs):
+        predictions = self(inputs)
+        self._collect_predictions(predictions)
 
     def on_test_start(self):
         """
@@ -117,6 +89,46 @@ class DetectionTask(SupervisedTask):
     def compute_metrics(self):
         return self.metric_tracker.compute()
 
+    def decode(self, predictions):
+        """
+            默认使用模型直接返回的边界框和类别得分，其他预测格式由子类解码
+        """
+        return predictions
+
+    def postprocess(self, predictions):
+        """
+            解码并处理模型预测结果
+        """
+        boxes, scores = self.decode(predictions)
+
+        return detection_postprocess(
+            boxes,
+            scores,
+            **self.postprocess_config
+        )
+
+    def postprocess_selected(self, predictions, output_indices):
+        """
+            仅处理绘图需要的预测框，保留批内位置用于匹配图片
+        """
+        if isinstance(predictions, tuple):
+            boxes, scores = predictions
+            selected = (
+                boxes.detach()[output_indices].cpu(),
+                scores.detach()[output_indices].cpu()
+            )
+        else:
+            selected = predictions.detach()[output_indices].cpu()
+        results = self.postprocess(selected)
+        return dict(zip(output_indices, results, strict = True))
+
+    def _collect_predictions(self, predictions):
+        """
+            训练和固定样本绘图只处理选中的预测框
+        """
+        if self.output_indices:
+            self.outputs = self.postprocess_selected(predictions, self.output_indices)
+
     def _collect_batch(self, predictions, targets, image_size, return_results = False):
         """
             每批只解码一次，匹配和跨批次统计放在 CPU 上完成
@@ -145,15 +157,3 @@ class DetectionTask(SupervisedTask):
         self.metric_tracker.update(results, targets, image_size, map_results)
 
         return results
-
-    def postprocess(self, predictions):
-        """
-            解码并处理模型预测结果
-        """
-        boxes, scores = self.decode(predictions)
-
-        return detection_postprocess(
-            boxes,
-            scores,
-            **self.postprocess_config
-        )

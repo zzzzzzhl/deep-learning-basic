@@ -5,8 +5,9 @@
 import torch
 from torchvision.ops import batched_nms
 
+
 """
-—————————————————————————————————————————— 边界框坐标与交并比 ————————————————————————————————————————
+—————————————————————————————————————————— 边界框坐标转换 ——————————————————————————————————————————
 """
 
 def xywh_to_xyxy(boxes):
@@ -22,6 +23,7 @@ def xywh_to_xyxy(boxes):
     right_bottom = xy + wh / 2
 
     return torch.cat([left_top, right_bottom], dim = -1)
+
 
 def grid_to_image(boxes):
     """
@@ -44,6 +46,26 @@ def grid_to_image(boxes):
 
     return torch.cat([xy, wh], dim=-1)
 
+
+def normalize_boxes(boxes, image_size):
+    """
+        将像素坐标转换为归一化坐标
+        boxes：边界框坐标，格式为xyxy
+        image_size：图片的高度和宽度
+    """
+    height, width = image_size
+
+    scale = boxes.new_tensor([
+        width, height, width, height
+    ])
+
+    return boxes / scale
+
+
+"""
+—————————————————————————————————————————— 交并比计算 ——————————————————————————————————————————
+"""
+
 def box_iou(box1, box2, eps = 1e-6):
     """
         IOU计算交际面积
@@ -64,47 +86,22 @@ def box_iou(box1, box2, eps = 1e-6):
     return intersection / (union + eps)
 
 
+def pairwise_iou(pred_boxes, target_boxes):
+    """
+        计算每个预测框与每个真实框之间的IoU
+        pred_boxes：[N, 4]
+        target_boxes：[M, 4]
+    """
+    pred_boxes = pred_boxes.unsqueeze(1)
+    target_boxes = target_boxes.unsqueeze(0)
+
+    # 匹配时保留恰好等于阈值的 IoU，零面积框按 0 处理
+    return box_iou(pred_boxes, target_boxes, eps = 0).nan_to_num(nan = 0.0)
+
+
 """
-—————————————————————————————————————————— 检测后处理 ————————————————————————————————————————
+—————————————————————————————————————————— 检测后处理 ——————————————————————————————————————————
 """
-
-def filter_boxes(boxes, scores, threshold = 0.5):
-    """
-        根据检测得分过滤单张图片的候选框
-        boxes：边界框坐标
-        scores：各类别检测得分
-        threshold：检测得分阈值。None 表示为 AP 保留所有类别的候选得分
-    """
-    if threshold is None:
-        box_indices, labels = torch.where(torch.isfinite(scores))
-        return boxes[box_indices], scores[box_indices, labels], labels
-
-    confidences, labels = scores.max(dim = -1)
-
-    mask = confidences >= threshold
-
-    boxes = boxes[mask]
-    confidences = confidences[mask]
-    labels = labels[mask]
-
-    return boxes, confidences, labels
-
-def non_max_suppression(boxes, confidences, labels, iou_threshold = 0.5):
-    """
-        按类别进行非极大值抑制
-        boxes：边界框坐标
-        confidences：检测得分
-        labels：类别标签
-        iou_threshold：重叠度阈值
-    """
-    keep = batched_nms(
-        boxes,
-        confidences,
-        labels,
-        iou_threshold
-    )
-
-    return boxes[keep], confidences[keep], labels[keep]
 
 def detection_postprocess(boxes, scores, threshold, iou_threshold):
     """
@@ -137,31 +134,50 @@ def detection_postprocess(boxes, scores, threshold, iou_threshold):
 
     return results
 
-def normalize_boxes(boxes, image_size):
-    """
-        将像素坐标转换为归一化坐标
-        boxes：边界框坐标，格式为xyxy
-        image_size：图片的高度和宽度
-    """
-    height, width = image_size
 
-    scale = boxes.new_tensor([
-        width, height, width, height
-    ])
-
-    return boxes / scale
-
-def pairwise_iou(pred_boxes, target_boxes):
+def filter_boxes(boxes, scores, threshold = 0.5):
     """
-        计算每个预测框与每个真实框之间的IoU
-        pred_boxes：[N, 4]
-        target_boxes：[M, 4]
+        根据检测得分过滤单张图片的候选框
+        boxes：边界框坐标
+        scores：各类别检测得分
+        threshold：检测得分阈值。None 表示为 AP 保留所有类别的候选得分
     """
-    pred_boxes = pred_boxes.unsqueeze(1)
-    target_boxes = target_boxes.unsqueeze(0)
+    if threshold is None:
+        box_indices, labels = torch.where(torch.isfinite(scores))
+        return boxes[box_indices], scores[box_indices, labels], labels
 
-    # 匹配时保留恰好等于阈值的 IoU，零面积框按 0 处理
-    return box_iou(pred_boxes, target_boxes, eps = 0).nan_to_num(nan = 0.0)
+    confidences, labels = scores.max(dim = -1)
+
+    mask = confidences >= threshold
+
+    boxes = boxes[mask]
+    confidences = confidences[mask]
+    labels = labels[mask]
+
+    return boxes, confidences, labels
+
+
+def non_max_suppression(boxes, confidences, labels, iou_threshold = 0.5):
+    """
+        按类别进行非极大值抑制
+        boxes：边界框坐标
+        confidences：检测得分
+        labels：类别标签
+        iou_threshold：重叠度阈值
+    """
+    keep = batched_nms(
+        boxes,
+        confidences,
+        labels,
+        iou_threshold
+    )
+
+    return boxes[keep], confidences[keep], labels[keep]
+
+
+"""
+—————————————————————————————————————————— 预测框与真实框匹配 ——————————————————————————————————————————
+"""
 
 def match_boxes(prediction, target, iou_threshold = 0.5):
     """

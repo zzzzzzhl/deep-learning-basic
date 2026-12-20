@@ -4,7 +4,7 @@ from core.builder import build_activation, build_module, build_norm, build_pooli
 
 
 """
-—————————————————————————————————————————— 卷积块 ————————————————————————————————————————
+—————————————————————————————————————————— 卷积块 ——————————————————————————————————————————
 """
 
 @MODULES.register("ConvBlock")
@@ -56,7 +56,7 @@ class ConvBlock(nn.Module):
 
 
 """
-—————————————————————————————————————————— 常用卷积组合 ————————————————————————————————————————
+—————————————————————————————————————————— 常用卷积组合 ——————————————————————————————————————————
 """
 
 @MODULES.register("ConvReLU")
@@ -96,21 +96,8 @@ def conv_gelu(in_channels, out_channels, **kwargs):
 
 
 """
-—————————————————————————————————————————— 残差块 ————————————————————————————————————————
+—————————————————————————————————————————— 残差块 ——————————————————————————————————————————
 """
-
-def _build_shortcut(in_channels, out_channels, stride, norm):
-    """
-        输入输出尺寸相同时直接保留输入，否则使用 1 × 1 卷积对齐通道数和宽高
-    """
-    if stride == 1 and in_channels == out_channels:
-        return nn.Identity()
-
-    return build_module(
-        "ConvBlock", in_channels = in_channels, out_channels = out_channels,
-        kernel_size = 1, stride = stride, padding = 0, norm = norm, activation = None
-    )
-
 
 @MODULES.register("BasicBlock")
 class BasicBlock(nn.Module):
@@ -221,3 +208,20 @@ class Bottleneck(nn.Module):
         x = self.out_activation(x)
 
         return x
+
+
+"""
+—————————————————————————————————————————— 残差分支对齐 ——————————————————————————————————————————
+"""
+
+def _build_shortcut(in_channels, out_channels, stride, norm):
+    """
+        输入输出尺寸相同时直接保留输入，否则使用 1 × 1 卷积对齐通道数和宽高
+    """
+    if stride == 1 and in_channels == out_channels:
+        return nn.Identity()
+
+    return build_module(
+        "ConvBlock", in_channels = in_channels, out_channels = out_channels,
+        kernel_size = 1, stride = stride, padding = 0, norm = norm, activation = None
+    )

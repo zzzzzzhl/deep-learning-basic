@@ -7,7 +7,7 @@ from .transforms import build_transform
 
 
 """
-—————————————————————————————————————————— 数据集构建 ————————————————————————————————————————
+—————————————————————————————————————————— 数据集构建 ——————————————————————————————————————————
 """
 
 def build_dataset(config, **kwargs):
@@ -90,7 +90,7 @@ def build_test_dataset(config):
 
 
 """
-—————————————————————————————————————————— 数据集类别 ————————————————————————————————————————
+—————————————————————————————————————————— 数据集类别与拼接 ——————————————————————————————————————————
 """
 
 def get_classes(dataset):
@@ -114,10 +114,6 @@ def get_classes(dataset):
     return classes
 
 
-"""
-—————————————————————————————————————————— 数据集拼接与划分 ————————————————————————————————————————
-"""
-
 def concat_datasets(datasets):
     """
         拼接多个数据集，确保各数据集的类别编号一致
@@ -136,6 +132,10 @@ def concat_datasets(datasets):
 
     return ConcatDataset(datasets)
 
+
+"""
+—————————————————————————————————————————— 训练集与验证集划分 ——————————————————————————————————————————
+"""
 
 def build_splitter(config):
     """
@@ -166,25 +166,7 @@ def random_splitter(dataset, val_size, seed = 42):
 
 
 """
-—————————————————————————————————————————— 批次组装 ————————————————————————————————————————
-"""
-
-def build_collate(config):
-    """根据配置创建批次组装函数。"""
-    return builder.build_callable(config, COLLATES)
-
-
-@COLLATES.register("DetectionCollate")
-class DetectionCollate:
-    """堆叠同尺寸图片，每张图片的标注单独保留。"""
-
-    def __call__(self, batch):
-        images, targets = zip(*batch)
-        return torch.stack(images), list(targets)
-
-
-"""
-—————————————————————————————————————————— 数据集归一化 ————————————————————————————————————————
+—————————————————————————————————————————— 数据集归一化 ——————————————————————————————————————————
 """
 
 def compute_mean_std(dataset):
@@ -241,3 +223,21 @@ def _get_normalize(config, dataset):
             return {"mean": params["mean"], "std": params["std"]}
 
     return None
+
+
+"""
+—————————————————————————————————————————— 批次组装 ——————————————————————————————————————————
+"""
+
+def build_collate(config):
+    """根据配置创建批次组装函数。"""
+    return builder.build_callable(config, COLLATES)
+
+
+@COLLATES.register("DetectionCollate")
+class DetectionCollate:
+    """堆叠同尺寸图片，每张图片的标注单独保留。"""
+
+    def __call__(self, batch):
+        images, targets = zip(*batch)
+        return torch.stack(images), list(targets)

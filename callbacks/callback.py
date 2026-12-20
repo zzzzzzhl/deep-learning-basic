@@ -227,7 +227,7 @@ class SaveCheckpointCallback(Callback):
 
 
 """
-—————————————————————————————————————————— 可视化回调 ————————————————————————————————————————
+—————————————————————————————————————————— 可视化回调 ——————————————————————————————————————————
 """
 
 @CALLBACKS.register("visualization")
@@ -293,15 +293,6 @@ class VisualizationCallback(Callback):
                 path = directory / f"image_{index:06d}.png"
                 self.pending.setdefault(name, []).append((image, target, prediction, path))
 
-    def _draw_samples(self, event):
-        for name, items in self.pending.items():
-            config = self.sample_configs[name]
-            if config["event"] != event:
-                continue
-            for image, target, prediction, path in items:
-                config["renderer"](image, target, prediction, save_path = path)
-            items.clear()
-
     def on_batch_end(self, runner):
         self._draw_samples("on_batch_end")
 
@@ -323,6 +314,15 @@ class VisualizationCallback(Callback):
 
     def on_cleanup(self, runner):
         self.pending.clear()
+
+    def _draw_samples(self, event):
+        for name, items in self.pending.items():
+            config = self.sample_configs[name]
+            if config["event"] != event:
+                continue
+            for image, target, prediction, path in items:
+                config["renderer"](image, target, prediction, save_path = path)
+            items.clear()
 
     def _draw_curves(self, event):
         for config in self.curves.values():

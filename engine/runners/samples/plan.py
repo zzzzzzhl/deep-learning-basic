@@ -4,7 +4,7 @@ from .utils import select_samples
 
 
 """
-—————————————————————————————————————————— 样本调度 ————————————————————————————————————————
+—————————————————————————————————————————— 样本调度 ——————————————————————————————————————————
 """
 
 class SamplePlan:
@@ -63,26 +63,6 @@ class SamplePlan:
             val_selector = self._build_selector(validation, val_loader)
             self._cache_samples("val", val_loader, val_selector.fixed_indices)
 
-    def _build_selector(self, configs, loader):
-        """
-            使用当前数据集的样本数、批次数和批次大小构建选择器
-        """
-        if not configs:
-            return SampleSelector({}, 0, 0)
-
-        return SampleSelector(configs, len(loader.dataset), len(loader), loader.batch_size)
-
-    def _cache_samples(self, split, loader, indices):
-        """
-            按已选索引缓存固定样本，训练集和验证集各自保存一份
-        """
-        if not indices:
-            return
-
-        cache = FixedSampleCache()
-        cache.load_indices(loader, indices)
-        self.caches[split] = cache
-
     def reset(self, epoch, epochs):
         """
             按轮次筛选本轮需要处理的配置
@@ -106,3 +86,23 @@ class SamplePlan:
     def fixed_batches(self):
         for cache in self.caches.values():
             yield from cache.batches(self.active)
+
+    def _build_selector(self, configs, loader):
+        """
+            使用当前数据集的样本数、批次数和批次大小构建选择器
+        """
+        if not configs:
+            return SampleSelector({}, 0, 0)
+
+        return SampleSelector(configs, len(loader.dataset), len(loader), loader.batch_size)
+
+    def _cache_samples(self, split, loader, indices):
+        """
+            按已选索引缓存固定样本，训练集和验证集各自保存一份
+        """
+        if not indices:
+            return
+
+        cache = FixedSampleCache()
+        cache.load_indices(loader, indices)
+        self.caches[split] = cache

@@ -24,9 +24,6 @@ class BaseRunner:
         self.sample_plan = SamplePlan({})
         self.samples = {}
 
-    def _move_batch(self, batch):
-        return move_to_device(batch, self.device)
-
     @contextmanager
     def _session(self, stage, loader, val_loader = None):
         """
@@ -43,6 +40,24 @@ class BaseRunner:
                 yield
             finally:
                 self.sample_plan = previous_plan
+
+    @contextmanager
+    def _batch_context(self, index, batch):
+        """
+            回调可以读取原始批次和设备上的批次，批次结束后释放引用
+        """
+        self.batch_index = index
+        self.raw_batch = batch
+        try:
+            self.batch = self._move_batch(batch)
+            self.callback_manager.call("on_batch_begin", self)
+            samples = self.sample_plan.select(batch, index)
+            with self._sample_context(samples):
+                yield
+            self._end("on_batch_end")
+        finally:
+            self.raw_batch = None
+            self.batch = None
 
     @contextmanager
     def _sample_context(self, samples):
@@ -66,20 +81,5 @@ class BaseRunner:
         self.task.flush_samples(event)
         self.callback_manager.call(event, self)
 
-    @contextmanager
-    def _batch_context(self, index, batch):
-        """
-            回调可以读取原始批次和设备上的批次，批次结束后释放引用
-        """
-        self.batch_index = index
-        self.raw_batch = batch
-        try:
-            self.batch = self._move_batch(batch)
-            self.callback_manager.call("on_batch_begin", self)
-            samples = self.sample_plan.select(batch, index)
-            with self._sample_context(samples):
-                yield
-            self._end("on_batch_end")
-        finally:
-            self.raw_batch = None
-            self.batch = None
+    def _move_batch(self, batch):
+        return move_to_device(batch, self.device)

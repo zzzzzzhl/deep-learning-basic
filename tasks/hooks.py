@@ -9,7 +9,7 @@ from utils.visualize import plot_feature_maps
 
 
 """
-—————————————————————————————————————————— 通用钩子 ————————————————————————————————————————
+—————————————————————————————————————————— 通用钩子 ——————————————————————————————————————————
 """
 
 def resolve_layers(model, paths, gradient = False):
@@ -64,6 +64,17 @@ class Hook:
             self.remove()
             raise
 
+    def enable(self):
+        self.enabled = True
+
+    def disable(self):
+        self.enabled = False
+
+    def remove(self):
+        for handle in self.handles.values():
+            handle.remove()
+        self.handles.clear()
+
     def _attach(self, module):
         if self.event == "forward":
             return module.register_forward_hook(self._call)
@@ -77,20 +88,9 @@ class Hook:
         if self.enabled:
             return self.func(*args)
 
-    def enable(self):
-        self.enabled = True
-
-    def disable(self):
-        self.enabled = False
-
-    def remove(self):
-        for handle in self.handles.values():
-            handle.remove()
-        self.handles.clear()
-
 
 """
-—————————————————————————————————————————— 钩子管理 ————————————————————————————————————————
+—————————————————————————————————————————— 钩子管理 ——————————————————————————————————————————
 """
 
 class HookManager(BaseManager):
@@ -135,11 +135,17 @@ class HookManager(BaseManager):
     def clear_stage(self, stage):
         self.stage_hooks.pop(stage, None)
 
-    def _attach(self, name, module, hook):
-        if name in self.hooks:
-            raise KeyError(f"{name} 已经挂载")
-        hook.register(module)
-        self.hooks[name] = hook
+    @contextmanager
+    def session(self, stage = None):
+        """
+            仅挂载和移除钩子，保留登记信息供下次运行复用
+        """
+        try:
+            for name, (module, hook) in self.stage_hooks.get(stage, {}).items():
+                self._attach(name, module, hook)
+            yield
+        finally:
+            self.clear()
 
     def enable(self, name, *args, **kwargs):
         self.get(name).enable(*args, **kwargs)
@@ -162,21 +168,15 @@ class HookManager(BaseManager):
             for name in self.hooks:
                 stack.callback(self.remove, name)
 
-    @contextmanager
-    def session(self, stage = None):
-        """
-            仅挂载和移除钩子，保留登记信息供下次运行复用
-        """
-        try:
-            for name, (module, hook) in self.stage_hooks.get(stage, {}).items():
-                self._attach(name, module, hook)
-            yield
-        finally:
-            self.clear()
+    def _attach(self, name, module, hook):
+        if name in self.hooks:
+            raise KeyError(f"{name} 已经挂载")
+        hook.register(module)
+        self.hooks[name] = hook
 
 
 """
-—————————————————————————————————————————— 特征图钩子 ————————————————————————————————————————
+—————————————————————————————————————————— 单层特征采集 ——————————————————————————————————————————
 """
 
 class FeatureHook(Hook):
@@ -214,6 +214,14 @@ class FeatureHook(Hook):
         self.positions = None
         self.output = None
 
+    def remove(self):
+        """
+            移除钩子
+        """
+        self.disable()
+        self.layer_names.clear()
+        super().remove()
+
     def _hook(self, module, inputs, output):
         """
             模型执行到当前层时自动调用
@@ -234,80 +242,10 @@ class FeatureHook(Hook):
         else:
             self.output = output
 
-    def remove(self):
-        """
-            移除钩子
-        """
-        self.disable()
-        self.layer_names.clear()
-        super().remove()
 
-
-def _find_blocks(module, blocks, name = ""):
-    """
-        按层级查找最外层的网络块，避免重复采集残差块内部的卷积块
-        默认识别类名以 Block 结尾的模块，也可以用 is_feature_block 显式指定
-    """
-    is_block = type(module).__name__.endswith("Block")
-    if getattr(module, "is_feature_block", is_block):
-        blocks[name] = module
-        return
-
-    for child_name, child in module.named_children():
-        if name:
-            child_name = name + "." + child_name
-        _find_blocks(child, blocks, child_name)
-
-
-def register_feature_hooks(model, layers = "block", layer_names = None,
-                           positions = None, *, enabled = True):
-    """
-        为模型指定层注册钩子
-        model：需要观察的模型
-        layers：all 采集叶子层，block 采集完整网络块，custom 采集指定层
-        layer_names：custom 模式下的层名称列表
-    """
-    modules = {}
-
-    if isinstance(model, dict):
-        modules = model
-    elif layers == "all":
-        for name, module in model.named_modules():
-            if next(module.children(), None) is None:
-                modules[name] = module
-
-    elif layers == "block":
-        _find_blocks(model, modules)
-        if not modules:
-            raise ValueError("没有找到网络块，请使用 all 或 custom 模式")
-
-    elif layers == "custom":
-        if not isinstance(layer_names, (list, tuple)):
-            raise ValueError("custom 模式需要提供非空的 layer_names 列表")
-        modules = resolve_layers(model, layer_names)
-
-    else:
-        raise ValueError(f"不支持的特征采集模式：{layers}")
-
-    # 所有层名确认有效后再挂载，防止层名错误时留下部分钩子
-    hooks = {}
-    try:
-        for name, module in modules.items():
-            hooks[name] = FeatureHook(module, positions, enabled = enabled)
-    except Exception:
-        remove_feature_hooks(hooks)
-        raise
-
-    return hooks
-
-
-def remove_feature_hooks(hooks):
-    """
-        移除所有已注册的钩子
-    """
-    for hook in hooks.values():
-        hook.remove()
-
+"""
+—————————————————————————————————————————— 多层特征采集与绘制 ——————————————————————————————————————————
+"""
 
 class FeatureHookGroup:
     """
@@ -397,3 +335,73 @@ class FeatureMapHook(FeatureHookGroup):
     def remove(self):
         self.pending.clear()
         super().remove()
+
+
+"""
+—————————————————————————————————————————— 特征钩子的挂载与移除 ——————————————————————————————————————————
+"""
+
+def register_feature_hooks(model, layers = "block", layer_names = None,
+                           positions = None, *, enabled = True):
+    """
+        为模型指定层注册钩子
+        model：需要观察的模型
+        layers：all 采集叶子层，block 采集完整网络块，custom 采集指定层
+        layer_names：custom 模式下的层名称列表
+    """
+    modules = {}
+
+    if isinstance(model, dict):
+        modules = model
+    elif layers == "all":
+        for name, module in model.named_modules():
+            if next(module.children(), None) is None:
+                modules[name] = module
+
+    elif layers == "block":
+        _find_blocks(model, modules)
+        if not modules:
+            raise ValueError("没有找到网络块，请使用 all 或 custom 模式")
+
+    elif layers == "custom":
+        if not isinstance(layer_names, (list, tuple)):
+            raise ValueError("custom 模式需要提供非空的 layer_names 列表")
+        modules = resolve_layers(model, layer_names)
+
+    else:
+        raise ValueError(f"不支持的特征采集模式：{layers}")
+
+    # 所有层名确认有效后再挂载，防止层名错误时留下部分钩子
+    hooks = {}
+    try:
+        for name, module in modules.items():
+            hooks[name] = FeatureHook(module, positions, enabled = enabled)
+    except Exception:
+        remove_feature_hooks(hooks)
+        raise
+
+    return hooks
+
+
+def remove_feature_hooks(hooks):
+    """
+        移除所有已注册的钩子
+    """
+    for hook in hooks.values():
+        hook.remove()
+
+
+def _find_blocks(module, blocks, name = ""):
+    """
+        按层级查找最外层的网络块，避免重复采集残差块内部的卷积块
+        默认识别类名以 Block 结尾的模块，也可以用 is_feature_block 显式指定
+    """
+    is_block = type(module).__name__.endswith("Block")
+    if getattr(module, "is_feature_block", is_block):
+        blocks[name] = module
+        return
+
+    for child_name, child in module.named_children():
+        if name:
+            child_name = name + "." + child_name
+        _find_blocks(child, blocks, child_name)
