@@ -5,16 +5,16 @@ output/
 outputs/
 
 # Local datasets (keep dataset source code in Git)
-/datasets/data/
+/training/datasets/data/
 
 # Weights and other generated files
 **/model/
 **/checkpoints/
 **/pretrained/
 **/samples/
-!/engine/runners/samples/
-/engine/runners/samples/*
-!/engine/runners/samples/*.py
+!/training/engine/runners/samples/
+/training/engine/runners/samples/*
+!/training/engine/runners/samples/*.py
 **/results/
 **/diagnostics/
 **/logs/
@@ -49,4 +49,4 @@ outputs/
 **/compare_timesteps.py
 **/sample.py
 
-!/experiments/yolo/yolov1/doc/**
+!/training/experiments/yolo/yolov1/doc/**
