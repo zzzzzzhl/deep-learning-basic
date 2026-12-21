@@ -6,7 +6,7 @@ from torch import nn
 
 from .config import Config
 from .register import (
-    ACTIVATIONS, CALLBACKS, LOSSES, MODELS,
+    ACTIVATIONS, CALLBACKS, CAPTURES, LOSSES, MODELS,
     METRICS, MODULES, NORMS, OPTIMIZERS, POOLINGS, RENDERERS, SCHEDULERS,
 )
 
@@ -236,7 +236,8 @@ def build_config(config_path, overrides = None):
     config.setdefault("run_mode", "train")
     config["trainer"] = build_trainer_config(config.get("trainer"))
     config["evaluator"] = build_evaluator_config(config.get("evaluator"))
-    config["visualization"] = build_visualization_config(config.get("visualization"))
+    config.setdefault("hooks", {})
+    config["visualization"] = build_visualization_config(config.get("visualization", {}), config["hooks"])
     config["data"] = build_data_config(config.get("data"))
     return config
 
@@ -324,19 +325,6 @@ def build_callback_manager(config, stage, **kwargs):
     return CallbackManager(callbacks)
 
 
-def build_hook_manager(visualization, stage, task, *, directory = None, normalize = None):
-    """
-        复用任务的钩子管理器，只更新当前阶段的注册信息
-    """
-    manager = task.hook_manager
-    hooks = build_hooks(visualization, stage, directory = directory, normalize = normalize)
-    manager.clear_stage(stage)
-    for name, hook in hooks.items():
-        task.register_hook(name, hook, stage = stage)
-
-    return manager
-
-
 """
 —————————————————————————————————————————— 模型、任务与优化器 ——————————————————————————————————————————
 """
@@ -385,74 +373,94 @@ def build_scheduler(config, optimizer):
 —————————————————————————————————————————— 可视化配置与样本选择 ——————————————————————————————————————————
 """
 
-def build_visualization_config(config = None):
+def build_visualization_config(config, hooks):
     """
-        按 type 构建绘图配置，同一种可视化类型可以配置多份
+        绘图函数声明要读取的数据，显式引用的钩子提供网络层和采集参数
     """
-    defaults = {
-        "curve": {
-            "enabled": True,
-            "requires_samples": False,
-            "stage": "train",
-            "event": "on_train_end",
-            "renderer": "curve_grid",
-            "save_dir": "outputs/curves"
-        },
-        "feature_map": {
-            "enabled": False,
-            "requires_samples": True,
-            "stage": "train",
-            "renderer": "feature_map",
-            "save_dir": "outputs/features",
-            "layers": "block",
-            "layer_names": [],
-            "max_channels": None
-        },
-        "detection": {
-            "enabled": False,
-            "requires_samples": True,
-            "stage": "eval",
-            "renderer": "detection",
-            "save_dir": "outputs/predictions"
-        }
-    }
+    import callbacks
+    import tasks.captures
 
     items = {}
-    for name in defaults:
-        items[name] = {}
-    items.update(config or {})
+    if not any(item.get("renderer") == "loss_curve" for item in config.values()):
+        items["loss_curve"] = {"renderer": "loss_curve"}
+    items.update(config)
+
     visualization = {}
     for name, item in items.items():
-        visualization_type = item.get("type", name)
-        settings = Config.merge_config(defaults[visualization_type], item)
-        settings["type"] = visualization_type
-        if settings["requires_samples"]:
+        if not item.get("enabled", True):
+            continue
+
+        renderer = item["renderer"]
+        spec = RENDERERS.specs[renderer]
+        settings = {"stage": "train", "interval": 1, "save_dir": f"outputs/{name}", **spec["defaults"]}
+        if "hook" in item:
+            hook = hooks[item["hook"]]
+            if not hook.get("enabled", True):
+                continue
+            settings.update(hook)
+        settings.update(item)
+        settings["requires"] = list(spec["requires"])
+        settings["per_sample"] = spec["per_sample"]
+        if settings["interval"] <= 0:
+            continue
+
+        if spec["per_sample"]:
             settings = _build_sample_config(settings)
-            if settings["split"] == "val" and settings["save_dir"] == defaults[visualization_type]["save_dir"]:
+            settings["captures"] = _required_captures(settings)
+            if settings["split"] == "val" and "save_dir" not in item:
                 settings["save_dir"] = str(Path(settings["save_dir"]) / "val")
+        else:
+            settings.setdefault("event", "on_train_end")
         visualization[name] = settings
     return visualization
 
 
+def _required_captures(settings):
+    """
+        只为中间层数据补充采集组件，其他依赖直接从数据存储中读取
+    """
+    captures = {}
+    for item in settings.get("captures", []):
+        name = item.get("name", item["type"])
+        captures[name] = item.copy()
+
+    for name in settings["requires"]:
+        if name in CAPTURES:
+            captures.setdefault(name, {"type": name})
+
+    for item in captures.values():
+        if item["type"] == "gradients" and "targets" in settings:
+            item.setdefault("targets", settings["targets"])
+    return list(captures.values())
+
+
 def _build_sample_config(config):
     """
-        训练时默认缓存固定样本，评测和按批绘图时使用当前批次
+        样本默认保留到指定事件结束，按批保存时使用当前批次
     """
-    train = config["stage"] == "train"
+    stage = config.get("stage", "train")
+    scope = config.get("scope", "temporary")
+    train = stage == "train"
     event = "on_batch_end"
-    if train and config.get("mode") != "all":
+    if train and scope != "batch" and config.get("mode") != "all":
         event = "on_epoch_end"
+    event = config.get("event", event)
+
+    if scope == "batch" and event != "on_batch_end":
+        raise ValueError("batch 数据只保留到 on_batch_end")
+    if scope == "epoch" and (not train or event == "on_train_end"):
+        raise ValueError("epoch 数据只保留到训练阶段的 on_epoch_end")
 
     defaults = {
+        "stage": stage,
+        "scope": scope,
         "split": "train" if train else "test",
         "event": event,
-        "fixed": train and config.get("event", event) != "on_batch_end",
+        "fixed": train and event != "on_batch_end",
         "interval": 1,
         "mode": "image",
         "index": 0,
-        "image_indices": None,
-        "batch_indices": None,
-        "max_images": None
+        "layers": "block"
     }
     return Config.merge_config(defaults, config)
 
@@ -461,65 +469,67 @@ def _build_sample_config(config):
 —————————————————————————————————————————— 钩子与绘图函数 ——————————————————————————————————————————
 """
 
-def build_hooks(visualization, stage, *, directory = None, normalize = None):
+def build_sample_requests(hooks, visualization, stage):
     """
-        单独构建当前阶段的特征图钩子，普通钩子也可以直接通过任务注册
+        引用同一个钩子的绘图配置各自调度，未被引用的钩子独立采集
     """
-    from tasks import FeatureMapHook
+    requests = {}
+    referenced = set()
+    for name, config in visualization.items():
+        if "hook" in config:
+            referenced.add(config["hook"])
+        if config["stage"] == stage and config["per_sample"]:
+            requests[name] = config
 
-    hooks = {}
-    for name, item in visualization.items():
-        if item["type"] != "feature_map" or not item["enabled"] or item["stage"] != stage:
+    for name, hook in hooks.items():
+        if name in referenced or not hook.get("enabled", True):
             continue
-        if stage == "train" and item.get("interval", 1) <= 0:
+        if hook.get("stage", "train") != stage or hook.get("interval", 1) <= 0:
             continue
-        config = _resolve_output_paths(item, directory)
-        renderer = build_renderer(config["renderer"])
-        # 需要还原输入图片的绘图函数复用数据集的归一化参数
-        if normalize is not None and "normalize" in inspect.signature(renderer).parameters:
-            renderer = partial(renderer, normalize = normalize)
-        hooks[name] = FeatureMapHook(config, renderer)
-    return hooks
+        if name in requests:
+            raise ValueError(f"独立钩子与绘图配置重名：{name}")
+        config = _build_sample_config(hook)
+        config.setdefault("requires", [])
+        config.setdefault("captures", [{"type": "features"}])
+        requests[name] = config
+    return requests
 
 
-def build_renderers(visualization, stage, classes = None, *, directory = None):
+def build_captures(configs):
     """
-        创建曲线和检测回调使用的绘图函数，按需绑定数据集的类别名称
+        按名称构建单层采集组件
     """
+    import tasks.captures
+
+    captures = {}
+    for item in configs:
+        config = item.copy()
+        name = config.pop("name", config["type"])
+        captures[name] = build_callable(config, CAPTURES)
+    return captures
+
+
+def build_renderers(visualization, stage, *, classes, normalize, directory):
+    """
+        按注册信息绑定实验上下文和绘图参数，运行时数据由回调提供
+    """
+    context = {"classes": classes, "normalize": normalize}
     renderers = {}
-    for name, item in visualization.items():
-        if item["type"] == "feature_map" or not item["enabled"] or item["stage"] != stage:
+    for name, config in visualization.items():
+        if config["stage"] != stage:
             continue
+        renderer = config["renderer"]
+        spec = RENDERERS.specs[renderer]
+        params = {}
+        for key in spec["context"]:
+            params[key] = context[key]
+        params.update(config.get("params", {}))
 
-        settings = _resolve_output_paths(item, directory)
-        renderer = build_renderer(settings["renderer"])
-        if settings["type"] == "detection":
-            parameter = inspect.signature(renderer).parameters.get("classes")
-            if parameter is not None and parameter.default is inspect.Parameter.empty:
-                if classes is None:
-                    raise ValueError("检测绘图需要数据集提供类别名称，或在 renderer 中配置 classes")
-                renderer = partial(renderer, classes = classes)
-
-        settings["renderer"] = renderer
+        settings = _resolve_output_paths(config, directory)
+        settings["filename"] = spec["filename"]
+        settings["renderer"] = build_callable({"type": renderer, **params}, RENDERERS)
         renderers[name] = settings
-
     return renderers
-
-
-def build_renderer(config, **kwargs):
-    """
-        直接使用传入的绘图函数，或根据注册名称和配置创建绘图函数
-    """
-    if callable(config):
-        return config
-
-    name = config if isinstance(config, str) else config["type"]
-    if name in ("feature_map", "attention_map"):
-        import tasks
-    elif name in ("curve_grid", "detection"):
-        import callbacks
-
-    return build_callable(config, RENDERERS, **kwargs)
 
 
 """
@@ -557,14 +567,10 @@ def build_callback_config(config = None):
     return items
 
 
-def build_callbacks(config = None, stage = None, classes = None, visualization = None,
-                    *, directory = None, **kwargs):
+def build_callbacks(config, stage, *, directory = None, renderers = None):
     """
-        只创建当前阶段的回调，曲线和检测结果共用一个可视化回调
+        只创建当前阶段的回调，所有绘图共用一个可视化回调
     """
-    if stage not in (None, "train", "eval"):
-        raise ValueError("回调阶段必须为 train 或 eval")
-
     result = {}
     for name, params in build_callback_config(config).items():
         if not params.pop("enabled", True):
@@ -574,7 +580,7 @@ def build_callbacks(config = None, stage = None, classes = None, visualization =
         callback_stage = params.pop("stage", "train")
         if callback_stage not in ("train", "eval"):
             raise ValueError(f"{name} 的 stage 必须为 train 或 eval")
-        if stage is not None and callback_stage != stage:
+        if callback_stage != stage:
             continue
 
         component = CALLBACKS.get(callback_type)
@@ -582,15 +588,11 @@ def build_callbacks(config = None, stage = None, classes = None, visualization =
         if supported_stage is not None and callback_stage != supported_stage:
             raise ValueError(f"{name} 回调仅支持 {supported_stage} 阶段")
 
-        params.update(kwargs)
         params = _resolve_output_paths(params, directory)
         result[name] = component(**params)
 
-    if visualization:
-        renderers = build_renderers(visualization, stage, classes, directory = directory)
-        if renderers:
-            component = CALLBACKS.get("visualization")
-            result["visualization"] = component(renderers)
+    if renderers:
+        result["visualization"] = CALLBACKS.get("visualization")(renderers)
     return result
 
 

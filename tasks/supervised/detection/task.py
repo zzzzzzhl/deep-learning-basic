@@ -1,3 +1,5 @@
+from torch.utils._pytree import tree_map
+
 from core import Config, TASKS
 from ..task import SupervisedTask
 from .tracker import DetectionTracker
@@ -33,28 +35,23 @@ class DetectionTask(SupervisedTask):
             match_iou_threshold = config["match_iou_threshold"]
         )
 
-    def training_step(self, batch):
-        """
-            训练和绘图共用一次预测。只对选中的样本做后处理，不参与反向传播和指标累计
-        """
-        loss, predictions = self._shared_step(batch)
-        self._collect_predictions(predictions)
-        return loss
-
     def validation_step(self, batch):
         """
             验证时计算损失并累计检测指标
         """
-        images, targets = batch
+        images, targets = self.unpack_batch(batch)
         loss, predictions = self._shared_step(batch)
 
         self._collect_batch(predictions, targets, images.shape[-2:])
 
         return loss
 
-    def inference_step(self, inputs):
-        predictions = self(inputs)
-        self._collect_predictions(predictions)
+    def get_target_score(self, predictions):
+        """
+            每张图取过滤和非极大值抑制前的最高检测得分
+        """
+        _, scores = self.decode(predictions)
+        return scores.flatten(1).amax(dim = 1).sum()
 
     def on_test_start(self):
         """
@@ -66,15 +63,14 @@ class DetectionTask(SupervisedTask):
         """
             对一个批次进行预测并累计检测指标
         """
-        images, targets = batch
+        images, targets = self.unpack_batch(batch)
 
-        predictions = self(images)
+        predictions = self.forward_batch(batch)
 
         results = self._collect_batch(
             predictions, targets, images.shape[-2:], return_results = True
         )
-        if self.output_indices:
-            self.outputs = results
+        self.record_batch(batch, predictions, results = results)
         return results
 
     def on_test_end(self):
@@ -107,27 +103,13 @@ class DetectionTask(SupervisedTask):
             **self.postprocess_config
         )
 
-    def postprocess_selected(self, predictions, output_indices):
+    def select_predictions(self, predictions, positions):
         """
-            仅处理绘图需要的预测框，保留批内位置用于匹配图片
+            训练及固定样本仅处理选中的预测，独立评测复用已完成的后处理
         """
-        if isinstance(predictions, tuple):
-            boxes, scores = predictions
-            selected = (
-                boxes.detach()[output_indices].cpu(),
-                scores.detach()[output_indices].cpu()
-            )
-        else:
-            selected = predictions.detach()[output_indices].cpu()
+        selected = tree_map(lambda value: value[positions].cpu(), predictions)
         results = self.postprocess(selected)
-        return dict(zip(output_indices, results, strict = True))
-
-    def _collect_predictions(self, predictions):
-        """
-            训练和固定样本绘图只处理选中的预测框
-        """
-        if self.output_indices:
-            self.outputs = self.postprocess_selected(predictions, self.output_indices)
+        return dict(zip(positions, results, strict = True))
 
     def _collect_batch(self, predictions, targets, image_size, return_results = False):
         """

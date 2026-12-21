@@ -126,16 +126,14 @@ evaluator:
 visualization:
   # 曲线沿用默认配置，训练结束后绘制一次
   feature_map:
-    type: feature_map
-    enabled: true
+    renderer: feature_map
     # 缓存预处理后的训练样本，每 5 轮用当前权重绘制一次
     interval: 5
     image_indices: [0, 5, 10]
 
   train_detection:
     # 与特征图共享第 0 张图片和同一次前向计算
-    type: detection
-    enabled: true
+    renderer: detection
     stage: train
     event: on_epoch_end
     interval: 5
@@ -143,8 +141,7 @@ visualization:
 
   # 划分完成后缓存验证集第 0 张图片，特征图和检测图共用一次推理
   val_feature_map:
-    type: feature_map
-    enabled: true
+    renderer: feature_map
     stage: train
     split: val
     fixed: true
@@ -152,8 +149,7 @@ visualization:
     index: 0
 
   val_detection:
-    type: detection
-    enabled: true
+    renderer: detection
     stage: train
     split: val
     fixed: true
@@ -161,8 +157,7 @@ visualization:
     index: 0
 
   detection:
-    type: detection
-    enabled: true
+    renderer: detection
     stage: eval
     event: on_batch_end
     # 只控制绘图，索引从本次评测的第 0 张图片或第 0 批开始

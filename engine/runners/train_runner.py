@@ -22,11 +22,8 @@ class TrainRunner(BaseRunner):
         self.optimizer = optimizer
         self.scheduler = scheduler
         self.loss_tracker = LossTracker()
-        self.val_loss = None
-        self.val_metrics = {}
         self.epoch = 0
         self.best_val_loss = float("inf")
-        self.val_epoch = 0
 
     def fit(self, epochs, val_interval):
         """
@@ -34,28 +31,42 @@ class TrainRunner(BaseRunner):
         """
         train_loader = self.data_manager.get("train")
         val_loader = self.data_manager.loaders.get("val")
+        self.data_store.clear("history")
         with self._session("train", train_loader, val_loader):
             self.callback_manager.call("on_train_begin", self)
 
             for epoch in range(self.epoch + 1, epochs + 1):
-                self.epoch = epoch
-                self.sample_plan.reset(epoch, epochs)
-
-                self.callback_manager.call("on_epoch_begin", self)
-
-                self.train_loss = self.train_one_epoch()
-
-                if val_interval > 0 and epoch % val_interval == 0:
-                    self.val_loss = self.validate()
-                    self.val_epoch = epoch
-
-                if self.scheduler is not None:
-                    self.scheduler.step()
-
-                self._run_fixed_samples()
-                self._end("on_epoch_end")
+                with self.data_store.lifetime("epoch"):
+                    self._run_epoch(epoch, epochs, val_interval)
 
             self._end("on_train_end")
+
+    def _run_epoch(self, epoch, epochs, val_interval):
+        self.epoch = epoch
+        self.sample_plan.reset(epoch, epochs)
+        self.callback_manager.call("on_epoch_begin", self)
+
+        # 记录本轮实际使用的学习率，调度器在本轮结束后更新
+        rates = {}
+        for index, group in enumerate(self.optimizer.param_groups, start = 1):
+            name = "lr" if len(self.optimizer.param_groups) == 1 else f"lr_{index}"
+            rates[name] = float(group["lr"])
+        self._record_epoch("learning_rates", rates)
+
+        self._record_epoch("train_losses", self.train_one_epoch())
+
+        if val_interval > 0 and epoch % val_interval == 0:
+            self.validate()
+
+        if self.scheduler is not None:
+            self.scheduler.step()
+
+        self._run_fixed_samples()
+        self._end("on_epoch_end")
+
+    def _record_epoch(self, name, values):
+        self.data_store.set(name, values, scope = "epoch")
+        self.data_store.append(name, values, step = self.epoch)
 
     def train_one_epoch(self):
         """
@@ -70,13 +81,12 @@ class TrainRunner(BaseRunner):
                 result = self.task.training_step(self.batch)
 
                 # 累计各项损失，只用主损失反向传播
-                losses = self.loss_tracker.update(result)
-                loss = losses["loss"]
-                loss.backward()
+                losses = self.task.record_losses(result)
+                self.loss_tracker.update(losses)
+                losses["loss"].backward()
                 self.optimizer.step()
 
-        self.train_losses = self.loss_tracker.compute()
-        return self.train_losses["loss"]
+        return self.loss_tracker.compute()
 
     @torch.no_grad()
     def validate(self):
@@ -94,25 +104,23 @@ class TrainRunner(BaseRunner):
         for batch in val_loader:
             batch = self._move_batch(batch)
 
-            result = self.task.validation_step(batch)
-            self.loss_tracker.update(result)
+            with self.data_store.lifetime("batch"):
+                result = self.task.validation_step(batch)
+                losses = self.task.record_losses(result)
+                self.loss_tracker.update(losses)
 
-        self.val_losses = self.loss_tracker.compute()
-        self.val_metrics = self.task.compute_metrics()
-        return self.val_losses["loss"]
+        self._record_epoch("val_losses", self.loss_tracker.compute())
+        metrics = self.task.compute_metrics()
+        if metrics:
+            self._record_epoch("metrics", metrics)
 
-    @property
-    def has_validation_results(self):
-        return self.val_epoch == self.epoch and self.val_loss is not None
-
-    @torch.inference_mode()
     def _run_fixed_samples(self):
         """
-            使用更新后的权重对选中的固定样本推理，不参与损失和指标统计
+            按本轮的采样计划执行钩子，不参与训练和验证统计
         """
-        for inputs, samples in self.sample_plan.fixed_batches():
-            with self.task.evaluation_mode(), self._sample_context(samples):
-                self.task.inference_step(self._move_batch(inputs))
+        for batch, samples in self.sample_plan.fixed_batches():
+            with self.data_store.lifetime("batch"), self._sample_callbacks(samples):
+                self.task.hook_step(self._move_batch(batch), samples, self.epoch)
 
     def load_checkpoint(self, path):
         """

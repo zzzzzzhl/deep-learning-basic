@@ -15,11 +15,10 @@ class EvalRunner(BaseRunner):
         self.config = config
         self.checkpoint_path = checkpoint_path
 
-    @torch.inference_mode()
+    @torch.no_grad()
     def evaluate(self, mode, index, batch_indices):
         test_loader = self.data_manager.get("test")
         dataloader = select_test_loader(test_loader, mode, index, batch_indices)
-        self.results = None
         self.task.eval()
         with self._session("eval", dataloader):
             self.task.on_test_start()
@@ -29,6 +28,7 @@ class EvalRunner(BaseRunner):
                 with self._batch_context(index, batch):
                     self.task.test_step(self.batch)
 
-            self.results = self.task.on_test_end()
+            results = self.task.on_test_end()
+            self.data_store.set("test_metrics", results, "history")
             self._end("on_test_end")
-        return self.results
+        return results

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from datasets.datasets import get_classes
 
-from core import builder
+from core import DataStore, builder
 from utils import get_device
 from .runners import TrainRunner, EvalRunner
 
@@ -23,8 +23,10 @@ class Experiment:
         self.device = get_device(self.config["trainer"]["device"])
 
         # 构建模型和任务，将任务移到运行设备
+        self.data_store = DataStore()
         self.model_manager = builder.build_model_manager(self.config["models"])
         self.task = builder.build_task(self.config, self.model_manager)
+        self.task.data_store = self.data_store
         self.task.to(self.device)
 
         # 数据管理器和训练器按需创建
@@ -125,17 +127,18 @@ class Experiment:
         """
         visualization = self.config["visualization"]
         directory = self.config_path.parent
-        builder.build_hook_manager(
-            visualization, stage, self.task,
-            directory = directory,
-            normalize = self.config["data"].get("normalize")
+        requests = builder.build_sample_requests(self.config["hooks"], visualization, stage)
+        self.task.hook_manager.configure(stage, self.task.get_model, requests)
+
+        renderers = builder.build_renderers(
+            visualization, stage,
+            classes = get_classes(loader.dataset),
+            normalize = self.config["data"].get("normalize"),
+            directory = directory
         )
         return builder.build_callback_manager(
-            self.config.get("callbacks"),
-            stage = stage,
-            visualization = visualization,
-            classes = get_classes(loader.dataset),
-            directory = directory
+            self.config.get("callbacks"), stage,
+            renderers = renderers, directory = directory
         )
 
     def build_optimizer(self):

@@ -26,7 +26,7 @@ models:
     head:
       type: ClassificationHead
       num_classes: 100
-      # dropout: 0.1
+      dropout: 0.2
 
 # —————————————————————————————————————————— CIFAR-100 数据集 ————————————————————————————————————————
 data:
@@ -99,6 +99,7 @@ trainer:
 
 loss:
   type: CrossEntropyLoss
+  label_smoothing: 0.1
 
 optimizer:
   type: AdamW
@@ -109,20 +110,33 @@ scheduler:
   type: CosineAnnealingLR
   T_max: *epochs
 
-# —————————————————————————————————————————— 注意力可视化 ————————————————————————————————————————
+callbacks:
+  checkpoint:
+    save_best: true
+
+# —————————————————————————————————————————— Grad-CAM 可视化 ————————————————————————————————————————
 visualization:
-  attention:
-    type: feature_map
-    enabled: true
-    renderer: attention_map
+  grad_cam:
+    renderer: grad_cam
+    targets: [score]
+    # 每个编码器块取注意力计算前的特征，按配置顺序拼在同一张图中
+    layers: custom
+    layer_names:
+      - backbone.blocks.0.norm1
+      - backbone.blocks.1.norm1
+      - backbone.blocks.2.norm1
+      - backbone.blocks.3.norm1
+      - backbone.blocks.4.norm1
+      - backbone.blocks.5.norm1
+      - backbone.blocks.6.norm1
+      - backbone.blocks.7.norm1
+      - backbone.blocks.8.norm1
+      - backbone.blocks.9.norm1
+      - backbone.blocks.10.norm1
+      - backbone.blocks.11.norm1
     split: val
     interval: *val_interval
     image_indices: [0, 5, 10]
-    save_dir: outputs/attention/val
-    layers: custom
-    # ViT-B/16 的 12 个编码器块从 0 开始编号
-    layer_names:
-      - backbone.blocks.11.attention.softmax
 
 # —————————————————————————————————————————— 评测配置 ————————————————————————————————————————
 metrics:

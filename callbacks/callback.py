@@ -135,13 +135,14 @@ class LoggerCallback(Callback):
         log_run_config(self.logger, trainer.config, trainer.device)
 
     def on_epoch_end(self, trainer):
-        message = f"Epoch {trainer.epoch}"
-        message += f" Train Loss: {trainer.train_loss:.4f}"
+        store = trainer.data_store
+        train = store.get("train_losses", "epoch")
+        val = store.get("val_losses", "epoch")
+        message = f"Epoch {trainer.epoch} Train Loss: {train['loss']:.4f}"
 
-        if trainer.has_validation_results:
-            message += f" Val Loss: {trainer.val_loss:.4f}"
-
-            for name, value in trainer.val_metrics.items():
+        if val:
+            message += f" Val Loss: {val['loss']:.4f}"
+            for name, value in store.get("metrics", "epoch", {}).items():
                 message += f" {name}: {value:.4f}"
 
         self.logger.info(message)
@@ -160,7 +161,7 @@ class LoggerCallback(Callback):
         log_run_config(self.logger, evaluator.config, evaluator.device, evaluator.checkpoint_path)
 
     def on_test_end(self, evaluator):
-        for name, value in evaluator.results.items():
+        for name, value in evaluator.data_store.get("test_metrics", "history").items():
             self.logger.info(f"{name}: {value:.4f}")
 
 
@@ -194,8 +195,9 @@ class SaveCheckpointCallback(Callback):
         self.save_last = save_last
 
     def on_epoch_end(self, trainer):
-        if self.save_best and trainer.has_validation_results and trainer.val_loss < trainer.best_val_loss:
-            trainer.best_val_loss = trainer.val_loss
+        val = trainer.data_store.get("val_losses", "epoch")
+        if self.save_best and val and val["loss"] < trainer.best_val_loss:
+            trainer.best_val_loss = val["loss"]
             self.save(trainer, "best.pt")
 
         if self.interval > 0 and trainer.epoch % self.interval == 0:
@@ -233,132 +235,47 @@ class SaveCheckpointCallback(Callback):
 @CALLBACKS.register("visualization")
 class VisualizationCallback(Callback):
     """
-        按配置绘制训练曲线和检测结果
+        只在指定事件读取数据并绘图，数据的产生和释放由外部负责
     """
 
     def __init__(self, renderers):
-        self.curves = {}
-        self.sample_configs = {}
-        self.pending = {}
-
-        for name, config in renderers.items():
-            if config["type"] == "curve":
-                if config["stage"] != "train" or config["event"] not in ("on_epoch_end", "on_train_end"):
-                    raise ValueError("训练曲线仅支持 on_epoch_end 或 on_train_end")
-                self.curves[name] = config
-            elif config["type"] == "detection":
-                self.sample_configs[name] = config
-
-    def on_train_begin(self, trainer):
-        self.train_history = {}
-        self.val_history = {}
-        self.metric_history = {}
-        self.lr_history = {}
-
-    def on_epoch_begin(self, trainer):
-        """
-            调度器在每轮结束时更新学习率，提前记录本轮各参数组实际使用的值
-        """
-        if not self.curves:
-            return
-
-        groups = trainer.optimizer.param_groups
-        rates = {}
-        for index, group in enumerate(groups, start = 1):
-            name = "lr" if len(groups) == 1 else f"lr_{index}"
-            rates[name] = float(group["lr"])
-        self._record_history(self.lr_history, trainer.epoch, rates)
-
-    def on_sample_begin(self, runner):
-        """
-            只对需要绘制检测结果的样本保留预测值
-        """
-        positions = set()
-        for name in self.sample_configs:
-            positions.update(runner.samples.get(name, ()))
-        if positions:
-            runner.task.prepare_outputs(positions)
-
-    def on_sample_end(self, runner):
-        for name, config in self.sample_configs.items():
-            if name not in runner.samples:
-                continue
-            directory = Path(config["save_dir"])
-            if config["stage"] == "train":
-                directory = directory / f"epoch_{runner.epoch}"
-
-            for position, sample in runner.samples[name].items():
-                index, image, target = sample
-                prediction = runner.task.get_prediction(position)
-                path = directory / f"image_{index:06d}.png"
-                self.pending.setdefault(name, []).append((image, target, prediction, path))
+        self.renderers = renderers
 
     def on_batch_end(self, runner):
-        self._draw_samples("on_batch_end")
+        self._draw(runner, "on_batch_end")
 
     def on_epoch_end(self, trainer):
-        if self.curves:
-            self._record_history(self.train_history, trainer.epoch, trainer.train_losses)
-            if trainer.has_validation_results:
-                self._record_history(self.val_history, trainer.epoch, trainer.val_losses)
-                self._record_history(self.metric_history, trainer.epoch, trainer.val_metrics)
-            self._draw_curves("on_epoch_end")
-        self._draw_samples("on_epoch_end")
+        self._draw(trainer, "on_epoch_end")
 
     def on_train_end(self, trainer):
-        self._draw_curves("on_train_end")
-        self._draw_samples("on_train_end")
+        self._draw(trainer, "on_train_end")
 
     def on_test_end(self, evaluator):
-        self._draw_samples("on_test_end")
+        self._draw(evaluator, "on_test_end")
 
-    def on_cleanup(self, runner):
-        self.pending.clear()
-
-    def _draw_samples(self, event):
-        for name, items in self.pending.items():
-            config = self.sample_configs[name]
+    def _draw(self, runner, event):
+        store = runner.data_store
+        for name, config in self.renderers.items():
             if config["event"] != event:
                 continue
-            for image, target, prediction, path in items:
-                config["renderer"](image, target, prediction, save_path = path)
-            items.clear()
 
-    def _draw_curves(self, event):
-        for config in self.curves.values():
-            if config["event"] != event or not self.train_history:
-                continue
+            if config["per_sample"]:
+                for record in store.pending(name, config["scope"], event):
+                    self._draw_sample(config, record)
+            elif event != "on_epoch_end" or runner.epoch % config["interval"] == 0:
+                data = {}
+                for key in config["requires"]:
+                    data[key] = store.get(key, "history", {})
+                path = Path(config["save_dir"]) / config["filename"]
+                config["renderer"](**data, save_path = path)
 
-            rows = {}
-            rows["Training"] = self._group_curves(self.train_history)
-            rows["Training"]["Learning rate"] = self.lr_history
-            if self.val_history:
-                rows["Validation"] = self._group_curves(self.val_history)
-                if self.metric_history:
-                    rows["Validation"]["Metrics"] = self.metric_history
+    def _draw_sample(self, config, record):
+        directory = Path(config["save_dir"])
+        filename = config["filename"].format(index = record["index"])
+        if config["stage"] == "train":
+            directory = directory / f"epoch_{record['epoch']}"
 
-            save_path = Path(config["save_dir"]) / "history.png"
-            config["renderer"](rows, save_path = save_path)
-
-    def _record_history(self, history, epoch, values):
-        """
-            按实际轮次记录损失、学习率或指标
-        """
-        for name, value in values.items():
-            history.setdefault(name, {})[epoch] = value
-
-    def _group_curves(self, history):
-        """
-            总损失和各项子损失分开绘制，避免数值较小的曲线挤在一起
-        """
-        groups = {}
-        components = {}
-        for name, values in history.items():
-            if name == "loss":
-                groups["Total loss"] = {name: values}
-            else:
-                components[name] = values
-
-        if components:
-            groups["Loss components"] = components
-        return groups
+        data = {}
+        for key in config["requires"]:
+            data[key] = record["data"][key]
+        config["renderer"](**data, save_path = directory / filename)

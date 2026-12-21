@@ -12,7 +12,8 @@ class SamplePlan:
         按数据集分别选取样本，同一数据集的固定样本共用缓存和推理批次
     """
 
-    def __init__(self, configs, loader = None, val_loader = None):
+    def __init__(self, configs, loader = None, val_loader = None, visualization_batch = None):
+        self.visualization_batch = visualization_batch
         self.configs = {}
         self.immediate = set()
         self.caches = {}
@@ -53,7 +54,7 @@ class SamplePlan:
 
             if fixed and (stage != "train" or event not in ("on_epoch_end", "on_train_end")):
                 raise ValueError("固定样本仅支持训练阶段的 on_epoch_end 或 on_train_end")
-            if event == "on_batch_end":
+            if event == "on_batch_end" and config["scope"] in ("temporary", "batch"):
                 self.immediate.add(name)
             self.configs[name] = config
 
@@ -81,11 +82,13 @@ class SamplePlan:
     def select(self, batch, index):
         if not self.selector.active_names:
             return {}
+        if self.visualization_batch is not None:
+            batch = self.visualization_batch(batch)
         return select_samples(batch, index, self.selector, self.immediate)
 
     def fixed_batches(self):
         for cache in self.caches.values():
-            yield from cache.batches(self.active)
+            yield from cache.batches(self.active, self.visualization_batch)
 
     def _build_selector(self, configs, loader):
         """

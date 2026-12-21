@@ -219,3 +219,18 @@ def match_boxes(prediction, target, iou_threshold = 0.5):
         matched[best_index] = True
 
     return correct
+
+"""
+—————————————————————————————————————————— Grad-CAM 计算 ——————————————————————————————————————————
+"""
+
+def grad_cam(features, gradients):
+    weights = gradients.mean(dim = (2, 3), keepdim = True)
+
+    heatmap = features * weights
+
+    heatmap = heatmap.sum(dim = 1)
+
+    heatmap = torch.relu(heatmap)
+
+    return heatmap

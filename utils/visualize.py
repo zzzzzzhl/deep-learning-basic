@@ -79,7 +79,7 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
 —————————————————————————————————————————— 逐层特征图 ——————————————————————————————————————————
 """
 
-def plot_feature_maps(image, features, save_path):
+def plot_feature_maps(image, features, save_path, max_channels = None):
     """
         保存一张输入图和对应的各层特征图，features 按层名称组织
     """
@@ -87,7 +87,7 @@ def plot_feature_maps(image, features, save_path):
     directory.mkdir(parents = True, exist_ok = True)
     save_image(image, directory / "original.png")
     for index, (name, output) in enumerate(features.items()):
-        plot_feature_map(output, directory / f"layer_{index:02d}_{name}.png")
+        plot_feature_map(output, directory / f"layer_{index:02d}_{name}.png", max_channels)
 
 
 def plot_feature_map(features, save_path, max_channels = None):
@@ -131,12 +131,7 @@ def plot_attention_maps(image, features, save_path, normalize = None):
     directory = Path(save_path)
     directory.mkdir(parents = True, exist_ok = True)
 
-    image = image.detach().cpu().float().permute(1, 2, 0)
-    if normalize is not None:
-        mean = image.new_tensor(normalize["mean"])
-        std = image.new_tensor(normalize["std"])
-        image = image * std + mean
-    image = image.clamp(0, 1).numpy()
+    image = _original_image(image, normalize).permute(1, 2, 0).numpy()
 
     for name, attention in features.items():
         weights = _cls_attention(attention)
@@ -161,6 +156,91 @@ def plot_attention_maps(image, features, save_path, normalize = None):
             figure.savefig(directory / f"{name}.png", dpi = 150)
         finally:
             plt.close(figure)
+
+
+"""
+—————————————————————————————————————————— Grad-CAM 热力图 ——————————————————————————————————————————
+"""
+
+def plot_grad_cam(image, features, gradients, save_path, normalize = None, columns = 4):
+    """
+        每个求导目标保存一张对比图，左侧为原图，右侧按层排列热力图
+        columns：每行展示的网络层数
+    """
+    from .ops import grad_cam
+
+    directory = Path(save_path)
+    directory.mkdir(parents = True, exist_ok = True)
+    image = _original_image(image, normalize)
+
+    maps = {}
+    for layer, targets in gradients.items():
+        feature = _spatial_map(features[layer])
+        for name, gradient in targets.items():
+            gradient = _spatial_map(gradient)
+            heat = grad_cam(feature.unsqueeze(0), gradient.unsqueeze(0))[0]
+            maps.setdefault(name, {})[layer] = heat
+
+    for name, layers in maps.items():
+        _draw_grad_cam_grid(image, layers, name, directory / f"{name}.png", columns)
+
+
+def _draw_grad_cam_grid(image, layers, target, save_path, columns):
+    """
+        各层单独归一化，按原图尺寸叠加，颜色表示该层内的相对强度
+    """
+    image = image.permute(1, 2, 0).numpy()
+    columns = min(columns, len(layers))
+    rows = math.ceil(len(layers) / columns)
+    size = (3.2 * (columns + 1), 3.5 * rows + 0.6)
+    figure = plt.figure(figsize = size, constrained_layout = True)
+    grid = figure.add_gridspec(rows, columns + 1)
+
+    try:
+        original = figure.add_subplot(grid[:, 0])
+        original.imshow(image)
+        original.set_title("Input", fontweight = "bold")
+        original.set_axis_off()
+
+        for index, (layer, heat) in enumerate(layers.items()):
+            row, column = divmod(index, columns)
+            axis = figure.add_subplot(grid[row, column + 1])
+            background = axis.imshow(image)
+            heat = heat / heat.max().clamp_min(torch.finfo(heat.dtype).tiny)
+            overlay = axis.imshow(
+                heat.numpy(), cmap = "turbo", vmin = 0, vmax = 1,
+                extent = background.get_extent(), interpolation = "bilinear", alpha = 0.52
+            )
+            axis.set_title(layer, fontsize = 11)
+            axis.set_axis_off()
+
+        figure.suptitle(f"Grad-CAM · {target}", fontsize = 16, fontweight = "bold")
+        legend = original.inset_axes([0.05, -0.09, 0.9, 0.05])
+        bar = figure.colorbar(overlay, cax = legend, orientation = "horizontal", ticks = [0, 0.5, 1])
+        bar.set_label("Relative intensity per layer")
+        figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
+    finally:
+        plt.close(figure)
+
+
+def _spatial_map(value):
+    if value.ndim == 3:
+        return value.float()
+    if value.ndim == 2:
+        side = math.isqrt(value.size(0))
+        if value.size(0) - side ** 2 in (0, 1):
+            patches = value[-side ** 2:]
+            return patches.T.reshape(-1, side, side).float()
+    raise ValueError("Grad-CAM 需要 [C, H, W] 特征或方形图像块序列 [N, C]")
+
+
+def _original_image(image, normalize):
+    image = image.detach().cpu().float()
+    if normalize is not None:
+        mean = image.new_tensor(normalize["mean"])[:, None, None]
+        std = image.new_tensor(normalize["std"])[:, None, None]
+        image = image * std + mean
+    return image.clamp(0, 1)
 
 
 """

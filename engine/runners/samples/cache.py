@@ -2,7 +2,6 @@ import random
 
 import numpy as np
 import torch
-from torch.utils.data import default_collate
 
 from .utils import get_batch_sample, prepare_sample
 
@@ -20,6 +19,7 @@ class FixedSampleCache:
         self.samples = {}
         self.indices = {}
         self.batch_size = None
+        self.collate_fn = None
 
     def load_indices(self, loader, indices):
         """
@@ -28,6 +28,7 @@ class FixedSampleCache:
         self.samples = {}
         self.indices = indices
         self.batch_size = loader.batch_size
+        self.collate_fn = loader.collate_fn
         if not indices:
             return
 
@@ -41,9 +42,9 @@ class FixedSampleCache:
             random.setstate(python_state)
             np.random.set_state(numpy_state)
 
-    def batches(self, configs, collate_inputs = default_collate):
+    def batches(self, configs, visualization_batch = None):
         """
-            合并本轮需要的固定样本，同一份输入只参与一次推理
+            按原加载器的方式组装输入和标签，多个钩子共用同一批样本
         """
         if not self.indices:
             return
@@ -56,29 +57,25 @@ class FixedSampleCache:
 
         indices = list(requests)
         for start in range(0, len(indices), self.batch_size):
-            inputs = []
-            selected = {}
             group = indices[start:start + self.batch_size]
+            items = []
+            for index in group:
+                items.append(self.samples[index])
+            batch = self.collate_fn(items)
+
+            # 只提取绘图需要的数据，完整批次交给任务执行前向传播
+            view = visualization_batch(batch) if visualization_batch is not None else batch
+            selected = {}
             for position, index in enumerate(group):
-                sample = self.samples[index]
-                inputs.append(sample[1])
+                value, target = get_batch_sample(view, position)
+                sample = (index, value, target)
                 for name in requests[index]:
                     selected.setdefault(name, {})[position] = sample
-            yield collate_inputs(inputs), selected
+            yield batch, selected
 
     def _load_samples(self, loader):
         indices = set()
         for group in self.indices.values():
             indices.update(group)
-        indices = sorted(indices)
-
-        for start in range(0, len(indices), self.batch_size):
-            group = indices[start:start + self.batch_size]
-            items = []
-            for index in group:
-                items.append(loader.dataset[index])
-            batch = loader.collate_fn(items)
-            for position, index in enumerate(group):
-                sample = get_batch_sample(batch, position)
-                value, target = prepare_sample(sample, copy = True)
-                self.samples[index] = (index, value, target)
+        for index in sorted(indices):
+            self.samples[index] = prepare_sample(loader.dataset[index], copy = True)

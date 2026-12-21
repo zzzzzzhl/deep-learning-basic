@@ -10,21 +10,15 @@ class LossTracker:
         self.total_losses = {}
         self.num_batches = 0
 
-    def update(self, result):
+    def update(self, losses):
         """
-            接收单个损失或损失字典，保留主损失的计算图用于反向传播
+            接收当前批次的损失字典，保留主损失的计算图用于反向传播
         """
-        losses = result if isinstance(result, dict) else {"loss": result}
-
-        if "loss" not in losses:
-            raise ValueError("损失字典需要包含主损失 loss")
-
         for name, value in losses.items():
             self.total_losses.setdefault(name, 0)
             self.total_losses[name] += value.detach()
 
         self.num_batches += 1
-        return losses
 
     def compute(self):
         """

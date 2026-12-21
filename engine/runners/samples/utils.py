@@ -1,7 +1,5 @@
 import torch
 
-from utils.device import move_to_device
-
 
 """
 —————————————————————————————————————————— 批次取样 ——————————————————————————————————————————
@@ -38,20 +36,23 @@ def get_samples(batch, positions, start = 0, immediate = ()):
 
 def get_batch_sample(batch, position):
     """
-        按批内位置获取输入和标签
+        按批内位置获取展示数据和可选标注
     """
     inputs, targets = batch
-    return inputs[position], targets[position]
+    target = targets[position] if targets is not None else None
+    return inputs[position], target
 
 
 def prepare_sample(sample, copy):
     """
-        按批绘图直接复用 CPU 输入，跨批保存时拷贝选中的样本
+        保留原始样本结构，跨批缓存时只拷贝选中的张量切片
     """
-    value, target = sample
-    if torch.is_tensor(value):
-        value = value.detach().to("cpu", copy = copy)
-    else:
-        value = move_to_device(value, "cpu")
-    target = move_to_device(target, "cpu")
-    return value, target
+    if torch.is_tensor(sample):
+        return sample.detach().to("cpu", copy = copy)
+    if isinstance(sample, dict):
+        return {name: prepare_sample(value, copy) for name, value in sample.items()}
+    if isinstance(sample, tuple):
+        return tuple(prepare_sample(value, copy) for value in sample)
+    if isinstance(sample, list):
+        return [prepare_sample(value, copy) for value in sample]
+    return sample

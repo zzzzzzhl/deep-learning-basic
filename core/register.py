@@ -36,6 +36,33 @@ class Registry:
         return name in self._modules
 
 
+class RendererRegistry(Registry):
+    """
+        绘图函数声明所需数据、上下文参数和默认保存方式
+    """
+
+    def __init__(self):
+        super().__init__("renderers")
+        self.specs = {}
+
+    def register(self, name, *, requires, per_sample = True, context = (),
+                 filename = "image_{index}", **defaults):
+        register = super().register(name)
+
+        def decorator(renderer):
+            register(renderer)
+            self.specs[name] = {
+                "requires": tuple(requires),
+                "per_sample": per_sample,
+                "context": context,
+                "filename": filename,
+                "defaults": defaults
+            }
+            return renderer
+
+        return decorator
+
+
 MODULES = Registry("modules", "torch.nn")
 ACTIVATIONS = Registry("activations", "torch.nn")
 POOLINGS = Registry("poolings", "torch.nn")
@@ -49,7 +76,8 @@ COLLATES = Registry("collates")
 LOSSES = Registry("losses", "torch.nn")
 TRANSFORMS = Registry("transforms", "torchvision.transforms")
 CALLBACKS = Registry("callbacks")
-RENDERERS = Registry("renderers")
+CAPTURES = Registry("captures")
+RENDERERS = RendererRegistry()
 OPTIMIZERS = Registry("optimizers", "torch.optim")
 SCHEDULERS = Registry("schedulers", "torch.optim.lr_scheduler")
 

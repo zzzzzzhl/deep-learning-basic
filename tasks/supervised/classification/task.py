@@ -19,13 +19,32 @@ class ClassificationTask(SupervisedTask):
         config.setdefault("metrics", [{"type": "Accuracy"}])
         return super().from_config(config, model)
 
-    def on_test_start(self):
+    def get_target_score(self, predictions):
+        """
+            每个样本取最高类别得分，求和后作为本批次的求导目标
+        """
+        return predictions.amax(dim = -1).sum()
+
+    def reset_metrics(self):
         self.metric_tracker.reset()
 
+    def compute_metrics(self):
+        return self.metric_tracker.compute()
+
+    def validation_step(self, batch):
+        _, targets = self.unpack_batch(batch)
+        loss, predictions = self._shared_step(batch)
+        self.metric_tracker.update(predictions, targets)
+        return loss
+
+    def on_test_start(self):
+        self.reset_metrics()
+
     def test_step(self, batch):
-        inputs, targets = batch
-        predictions = self(inputs)
+        _, targets = self.unpack_batch(batch)
+        predictions = self.forward_batch(batch)
+        self.record_batch(batch, predictions)
         self.metric_tracker.update(predictions, targets)
 
     def on_test_end(self):
-        return self.metric_tracker.compute()
+        return self.compute_metrics()
