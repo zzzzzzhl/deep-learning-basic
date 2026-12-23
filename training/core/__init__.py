@@ -1,6 +1,5 @@
 from . import builder
 from .config import Config
-from .data_store import DataStore
 from .manager import BaseManager
 from .register import (
     Registry,
@@ -17,6 +16,7 @@ from .register import (
     LOSSES,
     TRANSFORMS,
     CALLBACKS,
+    HOOKS,
     CAPTURES,
     RENDERERS,
     OPTIMIZERS,
@@ -27,7 +27,6 @@ __all__ = [
     "builder",
     "BaseManager",
     "Config",
-    "DataStore",
     "Registry",
     "MODULES",
     "ACTIVATIONS",
@@ -42,6 +41,7 @@ __all__ = [
     "LOSSES",
     "TRANSFORMS",
     "CALLBACKS",
+    "HOOKS",
     "CAPTURES",
     "RENDERERS",
     "OPTIMIZERS",

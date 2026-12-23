@@ -1,0 +1,134 @@
+from pathlib import Path
+
+from core import CALLBACKS
+from core.builder import merge_component_config, resolve_component
+
+
+"""
+—————————————————————————————————————————— 回调配置 ——————————————————————————————————————————
+"""
+
+LIFECYCLE_EVENTS = {
+    "train": ("on_train_begin", "on_train_end", "on_cleanup"),
+    "eval": ("on_test_begin", "on_test_end", "on_cleanup")
+}
+
+
+def build_callback_config(config, settings):
+    """
+        将构造参数写入 callbacks，将执行规则写入 monitors，返回日志使用的完整配置
+    """
+    defaults = {
+        "loss": {"type": "loss", "stage": "train"},
+        "train_logger": {
+            "type": "logger",
+            "stage": "train",
+            "log_file": "outputs/train.log"
+        },
+        "eval_logger": {
+            "type": "logger",
+            "stage": "eval",
+            "log_file": "outputs/evaluate.log"
+        },
+        "checkpoint": {"type": "checkpoint", "stage": "train"}
+    }
+    items = merge_component_config(defaults, config or {})
+    for name, item in items.items():
+        if not item.get("enabled", True):
+            continue
+
+        item, component, params = resolve_component(item, CALLBACKS)
+        callback_type = item["type"]
+        if callback_type == "checkpoint":
+            defaults = {"interval": 0, "save_best": False, "save_last": True}
+            params = {**defaults, **params}
+        items[name] = {"type": callback_type, **params}
+
+        params.pop("enabled", None)
+        stage = params.pop("stage", "train")
+        trigger = params.pop("trigger", {})
+        stage = trigger.get("stage", stage)
+        if stage not in settings["callbacks"]:
+            raise ValueError(f"{name} 的 stage 必须为 train 或 eval")
+        supported_stage = getattr(component, "supported_stage", None)
+        if supported_stage is not None and stage != supported_stage:
+            raise ValueError(f"{name} 回调仅支持 {supported_stage} 阶段")
+
+        if callback_type == "checkpoint":
+            actions = _checkpoint_actions(params, trigger)
+        else:
+            actions = callback_actions(component, stage, trigger)
+
+        if actions:
+            settings["callbacks"][stage][name] = {"type": callback_type, **params}
+            monitor = settings["monitors"][stage].setdefault(name, {})
+            monitor["callback"] = actions
+
+    return items
+
+
+def callback_actions(component, stage, trigger):
+    """
+        指定事件时调用对应方法，未指定时使用回调实现的各个事件
+    """
+    interval = trigger.get("interval", 1)
+    if interval <= 0:
+        return []
+
+    # 指定触发事件时，仍保留回调自身的初始化和清理方法
+    event = trigger.get("event")
+    actions = []
+    lifecycle = LIFECYCLE_EVENTS[stage]
+    for method in lifecycle:
+        if method != event and hasattr(component, method):
+            actions.append({"event": method, "func": method, "interval": 1})
+
+    if event:
+        if event in lifecycle:
+            interval = 1
+        actions.append({"event": event, "func": trigger.get("func", event), "interval": interval})
+        return actions
+
+    events = ["on_batch_begin", "on_batch_end", "on_sample_begin", "on_sample_end"]
+    if stage == "train":
+        events.extend(["on_epoch_begin", "on_loss", "on_epoch_collect", "on_epoch_end", "on_best_val_loss"])
+    for method in events:
+        if hasattr(component, method):
+            actions.append({"event": method, "func": method, "interval": interval})
+    return actions
+
+
+def _checkpoint_actions(params, trigger):
+    """
+        定期保存、验证损失改善和训练结束分别触发，互不影响
+    """
+    interval = params.pop("interval")
+    interval = trigger.get("interval", interval)
+    actions = []
+    if params.pop("save_best"):
+        actions.append({"event": "on_best_val_loss", "func": "save_best", "interval": 1})
+    if interval > 0:
+        actions.append({"event": "on_epoch_end", "func": "save_epoch", "interval": interval})
+    if params.pop("save_last"):
+        actions.append({"event": "on_train_end", "func": "save_last", "interval": 1})
+    return actions
+
+
+"""
+—————————————————————————————————————————— 回调构建 ——————————————————————————————————————————
+"""
+
+def build_callbacks(config, directory = None):
+    """
+        只实例化当前阶段的回调，输出路径相对于实验目录
+    """
+    callbacks = {}
+    for name, item in config.items():
+        params = item.copy()
+        component = CALLBACKS.get(params.pop("type"))
+        if directory is not None:
+            for key in ("log_file", "save_dir"):
+                if params.get(key) is not None:
+                    params[key] = str(Path(directory) / params[key])
+        callbacks[name] = component(**params)
+    return callbacks

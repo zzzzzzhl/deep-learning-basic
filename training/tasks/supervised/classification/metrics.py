@@ -21,6 +21,16 @@ def accuracy(predictions, targets):
     return (predicted == targets).sum().item(), targets.size(0)
 
 
+@METRICS.register("WrongConfidence")
+def wrong_confidence(predictions, targets):
+    """
+        只统计分类错误的样本，返回预测置信度之和与错误样本数
+    """
+    confidence, labels = predictions.float().softmax(dim = 1).max(dim = 1)
+    wrong = labels != targets
+    return confidence[wrong].sum().item(), wrong.sum().item()
+
+
 @METRICS.register("Precision")
 def precision(predictions, targets):
     """

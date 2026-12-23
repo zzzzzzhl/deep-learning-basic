@@ -1,6 +1,7 @@
 from torch import nn
 
-from core import MODELS, builder
+from core import MODELS
+from .modules.builder import build_layer
 
 
 """
@@ -23,12 +24,12 @@ class SequentialModel(nn.Module):
         channels = None
 
         if stem is not None:
-            self.stem, channels = builder.build_layer(stem)
+            self.stem, channels = build_layer(stem)
 
-        self.backbone, channels = builder.build_layer(backbone, channels)
+        self.backbone, channels = build_layer(backbone, channels)
 
         if head is not None:
-            self.head, _ = builder.build_layer(head, channels)
+            self.head, _ = build_layer(head, channels)
 
     def forward(self, x):
         if self.stem is not None:

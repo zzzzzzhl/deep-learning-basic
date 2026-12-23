@@ -7,11 +7,11 @@ def select_dataset_indices(size, mode, index, batch_size, batch_indices = None):
     if mode == "all":
         return None
 
-    if mode == "image":
+    if mode == "sample":
         check_indices([index], size, mode)
         return [index]
     if mode != "batch":
-        raise ValueError("评测模式必须为 all、image 或 batch")
+        raise ValueError("评测模式必须为 all、sample 或 batch")
 
     if batch_indices is None:
         batch_indices = [index]
@@ -29,7 +29,7 @@ def select_dataset_indices(size, mode, index, batch_size, batch_indices = None):
 
 def check_indices(indices, limit, mode):
     """
-        图片和批次均使用从 0 开始的索引
+        样本和批次均使用从 0 开始的索引
     """
     if not isinstance(indices, (list, tuple)) or not indices:
         raise ValueError(f"{mode} 索引必须为非空列表")

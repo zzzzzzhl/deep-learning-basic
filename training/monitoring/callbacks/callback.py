@@ -1,10 +1,11 @@
-from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
 
 import torch
 
 from core import BaseManager, CALLBACKS
+from ..renderer import Renderer
+from .factory import build_callbacks
 from .logger import get_logger, log_run_config
 
 
@@ -17,39 +18,6 @@ class Callback:
         训练和评测共用的回调基类，子类按需重写对应事件。
     """
 
-    def on_train_begin(self, trainer):
-        pass
-
-    def on_train_end(self, trainer):
-        pass
-
-    def on_epoch_begin(self, trainer):
-        pass
-
-    def on_epoch_end(self, trainer):
-        pass
-
-    def on_test_begin(self, evaluator):
-        pass
-
-    def on_test_end(self, evaluator):
-        pass
-
-    def on_batch_begin(self, runner):
-        pass
-
-    def on_batch_end(self, runner):
-        pass
-
-    def on_sample_begin(self, runner):
-        pass
-
-    def on_sample_end(self, runner):
-        pass
-
-    def on_cleanup(self, runner):
-        pass
-
 
 """
 —————————————————————————————————————————— 回调管理 ——————————————————————————————————————————
@@ -57,13 +25,27 @@ class Callback:
 
 class CallbackManager(BaseManager):
     """
-        管理一个运行阶段的回调，按注册顺序分发事件
+        按名称管理当前阶段的回调，执行监控管理器指定的方法
     """
+
+    config_key = "callbacks"
 
     def __init__(self, callbacks = None):
         super().__init__()
         if callbacks is not None:
             self.callbacks = callbacks
+
+    @classmethod
+    def build(cls, config):
+        manager = cls()
+        manager.config = config
+        return manager
+
+    def prepare(self, stage, *, directory = None):
+        """
+            进入阶段时只创建本阶段的回调
+        """
+        self.callbacks = build_callbacks(self.config[stage], directory = directory)
 
     @property
     def callbacks(self):
@@ -93,24 +75,49 @@ class CallbackManager(BaseManager):
 
         return super().register(name, callback)
 
-    def call(self, event, runner):
+    def call(self, name, func, *args, **kwargs):
         """
-            同一个事件可以触发多个回调
+            调用指定回调的方法
         """
-        for callback in self.callbacks:
-            func = getattr(callback, event, None)
-            if func is not None:
-                func(runner)
+        callback = self.get(name)
+        return getattr(callback, func)(*args, **kwargs)
 
-    @contextmanager
-    def session(self, runner):
-        """
-            运行结束或中途异常时通知回调释放资源
-        """
-        try:
-            yield
-        finally:
-            self.call("on_cleanup", runner)
+
+"""
+—————————————————————————————————————————— 损失采集回调 ——————————————————————————————————————————
+"""
+
+@CALLBACKS.register("loss")
+class LossCallback(Callback):
+    """
+        分别统计训练和验证的各项损失，按实际样本数加权
+    """
+
+    supported_stage = "train"
+
+    def __init__(self):
+        from engine.trackers import LossTracker
+
+        self.train = LossTracker()
+        self.val = LossTracker()
+
+    def on_epoch_begin(self, trainer):
+        self.train.reset()
+        self.val.reset()
+
+    def on_loss(self, trainer):
+        tracker = self.train if trainer.task.training else self.val
+        losses = trainer.monitor.get_data("losses")
+        batch_size = trainer.monitor.get_data("batch_size")
+        tracker.update(losses, batch_size)
+
+    def on_epoch_collect(self, trainer):
+        results = {}
+        if self.train.num_samples:
+            results["train_losses"] = self.train.compute()
+        if self.val.num_samples:
+            results["val_losses"] = self.val.compute()
+        return results
 
 
 """
@@ -135,15 +142,16 @@ class LoggerCallback(Callback):
         log_run_config(self.logger, trainer.config, trainer.device)
 
     def on_epoch_end(self, trainer):
-        store = trainer.data_store
-        train = store.get("train_losses", "epoch")
-        val = store.get("val_losses", "epoch")
-        message = f"Epoch {trainer.epoch} Train Loss: {train['loss']:.4f}"
-
+        monitor = trainer.monitor
+        train = monitor.get_data("train_losses", "epoch")
+        val = monitor.get_data("val_losses", "epoch")
+        message = f"Epoch {trainer.epoch}"
+        if train:
+            message += f" Train Loss: {train['loss']:.4f}"
         if val:
             message += f" Val Loss: {val['loss']:.4f}"
-            for name, value in store.get("metrics", "epoch", {}).items():
-                message += f" {name}: {value:.4f}"
+        for name, value in monitor.get_data("metrics", "epoch", {}).items():
+            message += f" {name}: {value:.4f}"
 
         self.logger.info(message)
 
@@ -161,7 +169,7 @@ class LoggerCallback(Callback):
         log_run_config(self.logger, evaluator.config, evaluator.device, evaluator.checkpoint_path)
 
     def on_test_end(self, evaluator):
-        for name, value in evaluator.data_store.get("test_metrics", "history").items():
+        for name, value in evaluator.monitor.get_data("test_metrics", "history").items():
             self.logger.info(f"{name}: {value:.4f}")
 
 
@@ -172,40 +180,23 @@ class LoggerCallback(Callback):
 @CALLBACKS.register("checkpoint")
 class SaveCheckpointCallback(Callback):
     """
-        检查点保存回调，输入保存地址以及对应的保存间隔
-        保存目录
-        保存间隔（epoch）
-        是否保存最好的
-        是否保存最新的
+        将当前训练状态保存到指定目录
     """
 
     supported_stage = "train"
+    default_config = {"save_dir": "outputs/checkpoints"}
 
-    default_config = {
-        "save_dir": "outputs/checkpoints",
-        "interval": 0,
-        "save_best": False,
-        "save_last": True
-    }
-
-    def __init__(self, save_dir, interval, save_best, save_last):
+    def __init__(self, save_dir):
         self.save_dir = Path(save_dir)
-        self.interval = interval
-        self.save_best = save_best
-        self.save_last = save_last
 
-    def on_epoch_end(self, trainer):
-        val = trainer.data_store.get("val_losses", "epoch")
-        if self.save_best and val and val["loss"] < trainer.best_val_loss:
-            trainer.best_val_loss = val["loss"]
-            self.save(trainer, "best.pt")
+    def save_best(self, trainer):
+        self.save(trainer, "best.pt")
 
-        if self.interval > 0 and trainer.epoch % self.interval == 0:
-            self.save(trainer, f"epoch_{trainer.epoch}.pt")
+    def save_epoch(self, trainer):
+        self.save(trainer, f"epoch_{trainer.epoch}.pt")
 
-    def on_train_end(self, trainer):
-        if self.save_last:
-            self.save(trainer, "last.pt")
+    def save_last(self, trainer):
+        self.save(trainer, "last.pt")
 
     def save(self, trainer, filename):
         self.save_dir.mkdir(parents=True, exist_ok=True)
@@ -235,47 +226,18 @@ class SaveCheckpointCallback(Callback):
 @CALLBACKS.register("visualization")
 class VisualizationCallback(Callback):
     """
-        只在指定事件读取数据并绘图，数据的产生和释放由外部负责
+        接收本次绘图的数据，按样本所属轮次保存
     """
 
-    def __init__(self, renderers):
-        self.renderers = renderers
+    def __init__(self, renderer, save_dir, params):
+        self.renderer = renderer
+        self.save_dir = Path(save_dir)
+        self.params = params
 
-    def on_batch_end(self, runner):
-        self._draw(runner, "on_batch_end")
-
-    def on_epoch_end(self, trainer):
-        self._draw(trainer, "on_epoch_end")
-
-    def on_train_end(self, trainer):
-        self._draw(trainer, "on_train_end")
-
-    def on_test_end(self, evaluator):
-        self._draw(evaluator, "on_test_end")
-
-    def _draw(self, runner, event):
-        store = runner.data_store
-        for name, config in self.renderers.items():
-            if config["event"] != event:
-                continue
-
-            if config["per_sample"]:
-                for record in store.pending(name, config["scope"], event):
-                    self._draw_sample(config, record)
-            elif event != "on_epoch_end" or runner.epoch % config["interval"] == 0:
-                data = {}
-                for key in config["requires"]:
-                    data[key] = store.get(key, "history", {})
-                path = Path(config["save_dir"]) / config["filename"]
-                config["renderer"](**data, save_path = path)
-
-    def _draw_sample(self, config, record):
-        directory = Path(config["save_dir"])
-        filename = config["filename"].format(index = record["index"])
-        if config["stage"] == "train":
-            directory = directory / f"epoch_{record['epoch']}"
-
-        data = {}
-        for key in config["requires"]:
-            data[key] = record["data"][key]
-        config["renderer"](**data, save_path = directory / filename)
+    def render(self, data, context, epoch = None):
+        params = {**context, **self.params}
+        directory = self.save_dir
+        if epoch is not None:
+            directory = directory / f"epoch_{epoch}"
+        params["save_dir"] = directory
+        Renderer.draw(self.renderer, data, params)

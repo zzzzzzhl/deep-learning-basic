@@ -1,6 +1,6 @@
 from torch import nn
 from core import MODULES
-from core.builder import build_activation, build_module, build_norm, build_pooling
+from ..builder import build_activation, build_module, build_norm, build_pooling
 
 
 """

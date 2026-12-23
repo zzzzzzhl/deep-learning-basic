@@ -1,5 +1,6 @@
 from torch import nn
-from core import MODULES, builder
+from core import MODULES
+from ..builder import build_module
 
 
 """
@@ -33,7 +34,7 @@ class ViTStem(nn.Module):
                  patch_embedding, cls_token, position):
         super().__init__()
 
-        self.patch_embedding = builder.build_module(
+        self.patch_embedding = build_module(
             patch_embedding,
             in_channels = in_channels,
             embed_dim = embed_dim,
@@ -44,12 +45,12 @@ class ViTStem(nn.Module):
         num_tokens = (image_size // patch_size) ** 2
         self.cls_token = None
         if cls_token:
-            self.cls_token = builder.build_module(cls_token, embed_dim = embed_dim)
+            self.cls_token = build_module(cls_token, embed_dim = embed_dim)
             num_tokens += 1
 
         self.position = nn.Identity()
         if position:
-            self.position = builder.build_module(
+            self.position = build_module(
                 position, num_tokens = num_tokens, embed_dim = embed_dim
             )
 

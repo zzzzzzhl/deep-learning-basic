@@ -1,5 +1,6 @@
 from torch import nn
-from core import MODULES, builder
+from core import MODULES
+from ..builder import build_activation
 
 
 """
@@ -12,7 +13,7 @@ class MLP(nn.Module):
         super().__init__()
 
         self.fc1 = nn.Linear(embed_dim, hidden_dim)
-        self.activation = builder.build_activation(activation)
+        self.activation = build_activation(activation)
         self.fc2 = nn.Linear(hidden_dim, embed_dim)
         self.dropout = nn.Dropout(dropout)
 

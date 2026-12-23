@@ -1,6 +1,8 @@
-from torch import nn
-from core import MODULES
 import torch
+from torch import nn
+
+from core import MODULES
+from ..builder import build_module
 
 
 """
@@ -24,6 +26,55 @@ class PatchEmbedding(nn.Module):
         x = x.transpose(1, 2)
 
         return x
+
+
+"""
+—————————————————————————————————————————— 卷积图像嵌入 ——————————————————————————————————————————
+"""
+
+@MODULES.register("ConvPatchEmbedding")
+class ConvPatchEmbedding(nn.Module):
+    """
+        每层用步长为 2 的重叠卷积提取局部特征，最后将每个位置映射为一个 Token
+        channels：每层的输出通道数，层数决定总下采样倍数
+        patch_size：总下采样倍数，与 ViTStem 计算位置编码时使用的步长一致
+    """
+
+    default_config = {
+        "channels": [32, 64, 128, 128],
+        "norm": "BatchNorm2d",
+        "activation": "GELU"
+    }
+
+    def __init__(self, in_channels, embed_dim, patch_size, channels, norm, activation):
+        super().__init__()
+
+        if 2 ** len(channels) != patch_size:
+            raise ValueError("卷积嵌入的下采样倍数 2 ** len(channels) 必须等于 patch_size")
+
+        self.layers = nn.ModuleList()
+        for out_channels in channels:
+            layer = build_module(
+                "ConvBlock",
+                in_channels = in_channels,
+                out_channels = out_channels,
+                kernel_size = 3,
+                stride = 2,
+                padding = 1,
+                norm = norm,
+                activation = activation
+            )
+            self.layers.append(layer)
+            in_channels = out_channels
+
+        # 只映射通道维度，保留卷积得到的空间网格
+        self.projection = PatchEmbedding(in_channels, embed_dim, patch_size = 1)
+
+    def forward(self, x):
+        for layer_idx, layer in enumerate(self.layers):
+            x = layer(x)
+
+        return self.projection(x)
 
 
 """

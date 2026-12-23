@@ -162,10 +162,11 @@ def plot_attention_maps(image, features, save_path, normalize = None):
 —————————————————————————————————————————— Grad-CAM 热力图 ——————————————————————————————————————————
 """
 
-def plot_grad_cam(image, features, gradients, save_path, normalize = None, columns = 4):
+def plot_grad_cam(image, features, gradients, save_path, normalize = None, columns = 4, caption = "Input"):
     """
         每个求导目标保存一张对比图，左侧为原图，右侧按层排列热力图
         columns：每行展示的网络层数
+        caption：原图上方的说明
     """
     from .ops import grad_cam
 
@@ -182,10 +183,10 @@ def plot_grad_cam(image, features, gradients, save_path, normalize = None, colum
             maps.setdefault(name, {})[layer] = heat
 
     for name, layers in maps.items():
-        _draw_grad_cam_grid(image, layers, name, directory / f"{name}.png", columns)
+        _draw_grad_cam_grid(image, layers, name, directory / f"{name}.png", columns, caption)
 
 
-def _draw_grad_cam_grid(image, layers, target, save_path, columns):
+def _draw_grad_cam_grid(image, layers, target, save_path, columns, caption):
     """
         各层单独归一化，按原图尺寸叠加，颜色表示该层内的相对强度
     """
@@ -199,7 +200,7 @@ def _draw_grad_cam_grid(image, layers, target, save_path, columns):
     try:
         original = figure.add_subplot(grid[:, 0])
         original.imshow(image)
-        original.set_title("Input", fontweight = "bold")
+        original.set_title(caption, fontweight = "bold")
         original.set_axis_off()
 
         for index, (layer, heat) in enumerate(layers.items()):

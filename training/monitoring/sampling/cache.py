@@ -3,7 +3,7 @@ import random
 import numpy as np
 import torch
 
-from .utils import get_batch_sample, prepare_sample
+from .selector import get_batch_sample, prepare_sample
 
 
 """
@@ -12,7 +12,7 @@ from .utils import get_batch_sample, prepare_sample
 
 class FixedSampleCache:
     """
-        按数据集索引缓存样本，同一张图只保存一份
+        按数据集索引缓存样本，同一样本只保存一份
     """
 
     def __init__(self):
@@ -29,8 +29,6 @@ class FixedSampleCache:
         self.indices = indices
         self.batch_size = loader.batch_size
         self.collate_fn = loader.collate_fn
-        if not indices:
-            return
 
         # 预处理可能包含随机增强，恢复随机状态以免影响后续训练
         python_state = random.getstate()
@@ -42,7 +40,7 @@ class FixedSampleCache:
             random.setstate(python_state)
             np.random.set_state(numpy_state)
 
-    def batches(self, configs, visualization_batch = None):
+    def batches(self, active, visualization_batch = None):
         """
             按原加载器的方式组装输入和标签，多个钩子共用同一批样本
         """
@@ -51,7 +49,7 @@ class FixedSampleCache:
 
         requests = {}
         for name, indices in self.indices.items():
-            if name in configs:
+            if name in active:
                 for index in indices:
                     requests.setdefault(index, []).append(name)
 

@@ -6,9 +6,9 @@ import torch
 from torch import nn
 from torch.utils._pytree import tree_map_only
 
-from core import DataStore
+from core import Config, TASKS
+from monitoring.hooks import HookManager
 from models.weights import load_checkpoint
-from .hooks import Hook, HookManager, resolve_layers
 
 
 class BaseTask(nn.Module, ABC):
@@ -17,15 +17,39 @@ class BaseTask(nn.Module, ABC):
         @abstractmethod表示一个抽象类，需要继承实现了才能用
     """
 
+    default_config = {}
+
     def __init__(self):
         super().__init__()
-        self.hook_manager = HookManager()
-        self.requests = {}
+        self.on_data = None
+        self.sample_positions = {}
+
+    @classmethod
+    def build(cls, config, model_manager, **kwargs):
+        """
+            从 task.type 选择任务类，直接调用具体任务类时使用该类
+        """
+        if cls is BaseTask:
+            task_class = TASKS.get(config["task"]["type"])
+            return task_class.build(config, model_manager, **kwargs)
+
+        model = model_manager.get()
+        config.update(Config.merge_config(cls.default_config, config))
+
+        params = cls._build_params(config)
+        params.update(kwargs)
+        task = cls(model, **params)
+        task.model_name, = model_manager.models
+        return task
+
+    @classmethod
+    def _build_params(cls, config):
+        return {}
 
     @cached_property
-    def data_store(self):
-        """单独运行任务时按需创建，实验中由 Experiment 提供。"""
-        return DataStore()
+    def hook_manager(self):
+        """按需创建，手动注册和实验配置共用同一个钩子管理器。"""
+        return HookManager()
 
     @abstractmethod
     def forward(self, *args, **kwargs):
@@ -37,6 +61,12 @@ class BaseTask(nn.Module, ABC):
             由具体任务解析完整批次，执行一次前向传播并返回预测结果
         """
         pass
+
+    def get_batch_size(self, batch):
+        """
+            默认按批次的首维统计样本数，复合批次由具体任务解析
+        """
+        return len(batch)
 
     @abstractmethod
     def training_step(self, batch):
@@ -107,21 +137,21 @@ class BaseTask(nn.Module, ABC):
         if model is None:
             model = getattr(hook, "model_name", None)
         module = self.get_model(model)
-        if layer is not None:
-            gradient = isinstance(hook, Hook) and hook.event == "gradient"
-            module = resolve_layers(module, layer, gradient)
+        return self.hook_manager.register(name, module, hook, stage = stage, layer = layer)
 
-        return self.hook_manager.register(name, module, hook, stage = stage)
-
-    def session(self, stage = None):
+    @contextmanager
+    def session(self, stage = None, *, on_data = None):
         """
-            进入时挂载当前阶段的钩子，退出时释放挂载句柄
-        """
-        return self.hook_manager.session(stage)
+            在当前阶段挂载钩子，结束后解除数据回调
 
-    @property
-    def sample_configs(self):
-        return self.hook_manager.sample_configs
+            @param on_data 接收批次数据的回调，例如 on_data(predictions = predictions)
+        """
+        with self.hook_manager.session(stage):
+            self.on_data = on_data
+            try:
+                yield
+            finally:
+                self.on_data = None
 
     def visualization_batch(self, batch):
         """
@@ -129,50 +159,33 @@ class BaseTask(nn.Module, ABC):
         """
         return batch, None
 
-    @contextmanager
-    def sample_context(self, samples, epoch):
+    def hook_step(self, batch):
         """
-            钩子只采集中间层数据，预测与损失来自当前任务的正常计算
+            选中的样本共用一次额外前向计算，不参与训练和指标累计
         """
-        self.requests = samples
-        try:
-            with self.hook_manager.capture(samples, direct_gradients = not self.training) as outputs:
-                with torch.set_grad_enabled(self.training or bool(self.hook_manager.targets)):
-                    yield
-
-            self._store_samples(samples, outputs, epoch)
-        finally:
-            self.requests = {}
-
-    def hook_step(self, batch, samples, epoch = None):
-        """
-            固定样本共用一次前向计算，不参与训练和指标累计
-        """
-        with self.evaluation_mode(), self.sample_context(samples, epoch):
-            predictions = self.forward_batch(batch)
-            self.record_batch(batch, predictions)
+        predictions = self.forward_batch(batch)
+        self.record_batch(batch, predictions)
 
     def record_batch(self, batch, predictions, losses = None, results = None):
         """
-            复用当前批次的预测和损失，只有额外请求的求导目标才单独求梯度
+            按钩子需求计算梯度和选中样本的预测，通过回调送出批次数据
         """
-        store = self.data_store
-        store.set("predictions", tree_map_only(torch.Tensor, torch.Tensor.detach, predictions))
         manager = self.hook_manager
-        names = manager.targets if manager.direct_gradients else []
-
-        if losses is None and self._requested("losses"):
+        if losses is None and self.sample_positions.get("losses"):
             losses = self.record_losses(self._compute_loss(predictions, batch))
 
-        if names:
-            targets = self._hook_targets(batch, predictions, names, losses)
+        if manager.direct_gradients and manager.targets:
+            targets = self._hook_targets(batch, predictions, manager.targets, losses)
             manager.collect_gradients(targets, retain_graph = self.training)
 
-        positions = self._requested("prediction")
-        if positions:
-            if results is None:
-                results = self.select_predictions(store.get("predictions"), positions)
-            store.set("selected_predictions", results)
+        if self.on_data is not None:
+            self.on_data(predictions = predictions)
+            positions = self.sample_positions.get("prediction")
+            if positions:
+                if results is None:
+                    with torch.no_grad():
+                        results = self.select_predictions(predictions, sorted(positions))
+                self.on_data(selected_predictions = results)
 
     def _compute_loss(self, predictions, batch):
         """独立采集需要额外计算损失时，由任务提供具体算法。"""
@@ -185,10 +198,11 @@ class BaseTask(nn.Module, ABC):
 
     def record_losses(self, losses):
         """
-            统一标量和多项损失，存储时脱离计算图，返回原张量供反向传播
+            统一标量和多项损失，返回原张量供反向传播
         """
         losses = self.loss_dict(losses)
-        self.data_store.set("losses", tree_map_only(torch.Tensor, torch.Tensor.detach, losses))
+        if self.on_data is not None:
+            self.on_data(losses = losses)
         return losses
 
     def _hook_targets(self, batch, predictions, names, losses):
@@ -215,30 +229,3 @@ class BaseTask(nn.Module, ABC):
                 torch.Tensor, lambda value: value[position].to("cpu", copy = True), predictions
             )
         return selected
-
-    def _requested(self, key):
-        positions = set()
-        for name, samples in self.requests.items():
-            if key in self.sample_configs[name]["requires"]:
-                positions.update(samples)
-        return sorted(positions)
-
-    def _store_samples(self, samples, outputs, epoch):
-        """
-            按请求和样本索引关联数据，多个使用者复用同一份特征和梯度
-        """
-        store = self.data_store
-        for name, selected in samples.items():
-            config = self.sample_configs[name]
-            for position, (index, image, target) in selected.items():
-                data = self.hook_manager.sample_data(config, position, outputs)
-                data["image"] = image
-                data["target"] = target
-                for key in config["requires"]:
-                    if key == "prediction":
-                        data[key] = store.get("selected_predictions")[position]
-                    elif key not in data:
-                        data[key] = store.get(key, default = {})
-
-                record = {"index": index, "epoch": epoch, "split": config["split"], "data": data}
-                store.append(name, record, scope = config["scope"], until = config["event"])

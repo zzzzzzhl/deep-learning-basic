@@ -1,6 +1,6 @@
 from torch.utils._pytree import tree_map
 
-from core import Config, TASKS
+from core import TASKS
 from ..task import SupervisedTask
 from .tracker import DetectionTracker
 from utils import move_to_device
@@ -13,27 +13,27 @@ class DetectionTask(SupervisedTask):
         通用目标检测任务
     """
 
+    default_config = {
+        "postprocess": {
+            "threshold": 0.5,
+            "iou_threshold": 0.5
+        },
+        "match_iou_threshold": 0.5
+    }
+
     def __init__(self, model, criterion, postprocess_config,
-                 match_iou_threshold, metrics = None):
-        super().__init__(model, criterion, metrics=metrics)
+                 match_iou_threshold, metrics = None, val_criterion = None):
+        super().__init__(model, criterion, metrics = metrics, val_criterion = val_criterion)
 
         self.postprocess_config = postprocess_config
         self.metric_tracker = DetectionTracker(self.metrics, match_iou_threshold)
 
     @classmethod
-    def from_config(cls, config, model):
-        """
-            补齐检测后处理和真实框匹配的阈值
-        """
-        defaults = {"threshold": 0.5, "iou_threshold": 0.5}
-        config["postprocess"] = Config.merge_config(defaults, config.get("postprocess", {}))
-        config.setdefault("match_iou_threshold", 0.5)
-
-        return super().from_config(
-            config, model,
-            postprocess_config = config["postprocess"],
-            match_iou_threshold = config["match_iou_threshold"]
-        )
+    def _build_params(cls, config):
+        params = super()._build_params(config)
+        params["postprocess_config"] = config["postprocess"]
+        params["match_iou_threshold"] = config["match_iou_threshold"]
+        return params
 
     def validation_step(self, batch):
         """

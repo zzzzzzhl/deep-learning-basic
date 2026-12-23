@@ -1,4 +1,4 @@
-from core import CAPTURES
+from core import CAPTURES, builder
 
 
 """
@@ -38,3 +38,31 @@ class GradientCapture:
     def __call__(self, gradient, target):
         if self.targets is None or target in self.targets:
             return gradient
+
+
+"""
+—————————————————————————————————————————— 采集组件构建 ——————————————————————————————————————————
+"""
+
+DEFAULT_FIELDS = {"features": {}}
+
+
+def get_capture_fields(func):
+    """
+        capture 默认采集输出，其他钩子函数不需要采集字段
+    """
+    if func == "capture":
+        return DEFAULT_FIELDS
+    if isinstance(func, dict) and func["type"] == "capture":
+        return func.get("fields", DEFAULT_FIELDS)
+
+
+def build_captures(fields):
+    """
+        字段名对应注册名称，只有使用别名时才需要额外指定 type
+    """
+    captures = {}
+    for name, params in fields.items():
+        config = {"type": name, **params}
+        captures[name] = builder.build(config, CAPTURES)
+    return captures

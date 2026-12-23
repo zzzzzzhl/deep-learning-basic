@@ -1,13 +1,24 @@
-from core import TASKS
+from core import LOSSES, METRICS, builder
 
 
-def create_task(config, model_manager):
-    """
-        根据 task.type 查找任务类，复用模型管理器中的模型
-    """
-    name = config["task"]["type"]
-    task_class = TASKS.get(name)
-    model = model_manager.get()
-    task = task_class.from_config(config, model)
-    task.model_name, = model_manager.models
-    return task
+"""
+—————————————————————————————————————————— 损失与指标构建 ——————————————————————————————————————————
+"""
+
+def build_loss(config, **kwargs):
+    return builder.build(config, LOSSES, **kwargs)
+
+
+def build_metrics(configs):
+    metrics = {}
+    for item in configs:
+        if isinstance(item, str):
+            config = {"type": item}
+        else:
+            config = item.copy()
+
+        name = config.pop("name", config["type"].lower())
+        if name in metrics:
+            raise ValueError(f"指标名称重复，请配置不同的 name 字段：{name}")
+        metrics[name] = builder.build(config, METRICS)
+    return metrics

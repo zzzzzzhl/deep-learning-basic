@@ -4,11 +4,13 @@ import numpy as np
 import torch
 
 from PIL import Image
-from torchvision.transforms import Compose, InterpolationMode, functional as F
-from core import TRANSFORMS, builder
+from torchvision import transforms as T
+from torchvision.transforms import Compose, InterpolationMode, functional as F, v2
+from core import Config, TRANSFORMS, builder
 import torch.nn.functional as NF
 
 __all__ = [
+    "RandomChoice", "RandomApply", "Normalize",
     "build_transform", "image_transform", "random_noise", "to_tensor_all", "interpolate",
     "random_scale", "random_translate", "random_exposure", "random_saturation",
     "detection_resize", "detection_random_scale", "detection_random_translate",
@@ -19,38 +21,52 @@ __all__ = [
 —————————————————————————————————————————— 预处理流程组装 ——————————————————————————————————————————
 """
 
-def build_transform(configs, normalize = None):
+def build_transform(configs, context = None):
     """
-        注册的变换接收完整样本，torchvision 内置变换只处理图片
+        单样本和批次共用变换流程，注册的变换接收完整输入，其余变换只处理图片
     """
     if configs is None or callable(configs):
         return configs
 
     steps = []
     for config in configs:
-        name = config if isinstance(config, str) else config["type"]
-        if name == "RandomChoice" and name not in TRANSFORMS:
-            # 候选变换已分别处理图片和标注，每次取样时随机执行其中一个
-            choices = build_transform(config["transforms"], normalize)
-            step = builder.build_callable(config, TRANSFORMS, transforms = choices.transforms)
-            steps.append(step)
-            continue
-
-        if name == "Normalize":
-            # 保留显式配置，切换权重时不修改原始变换列表
-            config = {"type": name} if isinstance(config, str) else config.copy()
-            if normalize is not None:
-                config.setdefault("mean", normalize["mean"])
-                config.setdefault("std", normalize["std"])
-            if "mean" not in config or "std" not in config:
-                raise ValueError("缺少归一化参数，请在 Normalize 中配置 mean 和 std 或加载包含它们的权重")
-
-        step = builder.build_callable(config, TRANSFORMS)
-        if name not in TRANSFORMS:
-            step = partial(image_transform, transform = step)
+        step = _build_transform(config, context)
         steps.append(step)
 
     return Compose(steps)
+
+
+"""
+—————————————————————————————————————————— 组合变换 ——————————————————————————————————————————
+"""
+
+@TRANSFORMS.register("RandomChoice")
+class RandomChoice(T.RandomChoice):
+    """
+        从子变换中随机选择一个执行
+    """
+    def __init__(self, transforms, **params):
+        choices = build_transform(transforms)
+        super().__init__(choices.transforms, **params)
+
+
+@TRANSFORMS.register("RandomApply")
+class RandomApply(T.RandomApply):
+    """
+        按概率依次执行整组子变换
+    """
+    def __init__(self, transforms, **params):
+        steps = build_transform(transforms)
+        super().__init__(steps.transforms, **params)
+
+
+"""
+—————————————————————————————————————————— 批次变换 ——————————————————————————————————————————
+"""
+
+# 同时混合图片和标签，直接接收组装后的完整批次
+TRANSFORMS.register("CutMix")(v2.CutMix)
+TRANSFORMS.register("MixUp")(v2.MixUp)
 
 
 """
@@ -67,6 +83,48 @@ def image_transform(sample, transform, **kwargs):
     image, target = sample
     image = transform(image, **kwargs)
     return image, target
+
+
+@TRANSFORMS.register("Normalize")
+class Normalize(T.Normalize):
+    """
+        按通道归一化图片，保留原始标注
+    """
+
+    default_config = {
+        "inplace": False
+    }
+
+    def __init__(self, **params):
+        if "mean" not in params or "std" not in params:
+            raise ValueError("缺少归一化参数，请在 Normalize 中配置 mean 和 std 或加载包含它们的权重")
+
+        super().__init__(**params)
+
+    @classmethod
+    def prepare_data(cls, params, data, dataset):
+        """
+            只从划分后的训练集统计缺失值，保存本次训练使用的均值和标准差
+        """
+        from .utils import compute_mean_std
+
+        params = Config.merge_config(cls.build_params(params, data), params)
+        if "mean" not in params or "std" not in params:
+            mean, std = compute_mean_std(dataset)
+            params = Config.merge_config({"mean": mean, "std": std}, params)
+
+        data["normalize"] = {"mean": params["mean"], "std": params["std"]}
+
+    @staticmethod
+    def build_params(params, data):
+        """
+            提供训练集或权重中的统计值作为动态默认参数
+        """
+        return data.get("normalize") or {}
+
+    def forward(self, sample):
+        return image_transform(sample, super().forward)
+
 
 @TRANSFORMS.register("ToTensorAll")
 def to_tensor_all(data):
@@ -214,6 +272,25 @@ def detection_random_translate(sample, max_ratio):
 """
 —————————————————————————————————————————— 内部辅助函数 ——————————————————————————————————————————
 """
+
+def _build_transform(config, context):
+    """
+        注册的变换接收完整样本，torchvision 内置变换只处理图片
+    """
+    if isinstance(config, str):
+        config = {"type": config}
+
+    name = config["type"]
+    if "transforms" in config:
+        config = config.copy()
+        config["transforms"] = build_transform(config["transforms"], context)
+
+    step = builder.build(config, TRANSFORMS, context = context)
+    if name in TRANSFORMS:
+        return step
+
+    return partial(image_transform, transform = step)
+
 
 def _add_noise(data, std, mean):
     """

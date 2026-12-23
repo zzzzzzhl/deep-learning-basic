@@ -4,7 +4,8 @@ from copy import deepcopy
 from pathlib import Path
 
 import yaml
-from core import builder, MODELS, MODULES, LOSSES, SPLITTERS
+from core import MODELS, MODULES, LOSSES, SPLITTERS
+from core.builder import merge_component_config
 
 
 """
@@ -68,7 +69,6 @@ def _run_config(config):
         记录本次运行使用的配置，不改动用户传入的参数
     """
     result = deepcopy(config)
-    result["callbacks"] = builder.build_callback_config(result.get("callbacks"))
     splitter = result.get("data", {}).get("splitter")
     if isinstance(splitter, (str, dict)):
         result["data"]["splitter"] = _function_config(splitter, SPLITTERS)
@@ -98,13 +98,15 @@ def _expand_modules(config, registry = MODULES):
         先展开模型预设，再逐层展开网络块的默认参数
     """
     if isinstance(config, list):
+        config = config.copy()
         for index, item in enumerate(config):
             config[index] = _expand_modules(item)
     elif isinstance(config, dict):
+        config = config.copy()
         name = config.get("type")
         if name in registry:
             defaults = getattr(registry.get(name), "default_config", {})
-            config = builder.merge_component_config(defaults, config)
+            config = merge_component_config(defaults, config)
         for key, value in config.items():
             config[key] = _expand_modules(value)
     return config

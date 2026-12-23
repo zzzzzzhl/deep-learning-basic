@@ -1,4 +1,4 @@
-from core import BaseManager
+from core import BaseManager, Config, MODELS, builder
 from .weights import load_weights
 
 
@@ -7,8 +7,23 @@ class ModelManager(BaseManager):
         按名称管理模型，训练和评测共用同一份模型实例
     """
 
+    config_key = "models"
+
     def __init__(self, models = None):
         super().__init__(models)
+
+    @classmethod
+    def build(cls, config):
+        """
+            未指定模型类型时，默认使用 SequentialModel
+        """
+        defaults = {"type": "sequential_model"}
+
+        configs = Config.merge_configs(defaults, config, recursive = False)
+        models = builder.build_components(configs, MODELS)
+        manager = cls(models)
+        manager.config = configs
+        return manager
 
     @property
     def models(self):

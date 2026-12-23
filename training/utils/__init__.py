@@ -1,7 +1,7 @@
-from .device import get_device, move_to_device
+from .device import set_cpu_threads, get_num_workers, get_device, move_to_device
 from .visualize import plot_curve, plot_curve_grid
 
 __all__ = [
-    "get_device", "move_to_device",
+    "set_cpu_threads", "get_num_workers", "get_device", "move_to_device",
     "plot_curve", "plot_curve_grid"
 ]

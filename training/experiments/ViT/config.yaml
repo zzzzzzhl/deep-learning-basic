@@ -4,20 +4,24 @@ run_mode: train_eval
 task:
   type: ClassificationTask
 
-# —————————————————————————————————————————— ViT-B/16 ————————————————————————————————————————
+# —————————————————————————————————————————— ViT-S/16 ————————————————————————————————————————
 models:
   vit:
-    type: ViTBase16
+    type: ViTSmall16
 
     # 输入层和数据预处理共用图片尺寸
     stem:
       type: ViTStem
       image_size: &image_size 224
-      # patch_size: 16
+      # 四层卷积逐步下采样，保留 14 × 14 个图像 Token
+      patch_embedding:
+        type: ConvPatchEmbedding
 
+    backbone:
+      depth: 10
+      # 残差分支的丢弃概率从第一层的 0 逐层增加到最后一层的 0.1
+      drop_path_rate: 0.1
     # layers 中只修改第一个编码器块的注意力头数，其余块沿用预设
-    # backbone:
-    #   depth: 12
     #   layers:
     #     block1:
     #       attention:
@@ -25,7 +29,7 @@ models:
 
     head:
       type: ClassificationHead
-      num_classes: 100
+      num_classes: &num_classes 100
       dropout: 0.2
 
 # —————————————————————————————————————————— CIFAR-100 数据集 ————————————————————————————————————————
@@ -49,37 +53,17 @@ data:
 
   # 在原始尺寸上做随机增强，再缩放到模型输入尺寸
   train_transform:
-    - type: RandomHorizontalFlip
-      p: 0.5
-
-    # 每次取样时，等概率选择下面一种增强
-    - type: RandomChoice
-      transforms:
-        - type: ColorJitter
-          brightness: 0.5
-        - type: ColorJitter
-          saturation: 0.5
-        - type: ColorJitter
-          contrast: 0.5
-        - type: ColorJitter
-          hue: 0.5
-        - type: RandomRotation
-          degrees: 15
-          expand: true
-          # 图片已经缩放到 [0, 1]，对应原像素值 128
-          fill: 0.5019607843137255
-        - type: ColorJitter
-          brightness: 0.5
-          saturation: 0.5
-          contrast: 0.5
-          hue: 0.5
-        - type: Grayscale
-          num_output_channels: 3
-
     - type: RandomCrop
       size: 32
-    - type: RandomVerticalFlip
+      padding: 4
+      padding_mode: reflect
+    - type: RandomHorizontalFlip
       p: 0.5
+    - type: ColorJitter
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.05
     - &resize
       type: Resize
       size: [*image_size, *image_size]
@@ -92,6 +76,15 @@ data:
     - *resize
     - *normalize
 
+  # 只在训练时按批次随机混合图片和标签
+  train_batch_transform:
+    - type: RandomApply
+      p: 0.5
+      transforms:
+        - type: CutMix
+          num_classes: *num_classes
+          alpha: 1.0
+
 # —————————————————————————————————————————— 训练配置 ————————————————————————————————————————
 trainer:
   epochs: &epochs 100
@@ -100,6 +93,10 @@ trainer:
 loss:
   type: CrossEntropyLoss
   label_smoothing: 0.1
+
+# 验证时使用真实标签计算交叉熵，便于比较不同的训练配置
+val_loss:
+  type: CrossEntropyLoss
 
 optimizer:
   type: AdamW
@@ -117,30 +114,34 @@ callbacks:
 # —————————————————————————————————————————— Grad-CAM 可视化 ————————————————————————————————————————
 visualization:
   grad_cam:
-    renderer: grad_cam
-    targets: [score]
-    # 每个编码器块取注意力计算前的特征，按配置顺序拼在同一张图中
-    layers: custom
-    layer_names:
-      - backbone.blocks.0.norm1
-      - backbone.blocks.1.norm1
-      - backbone.blocks.2.norm1
-      - backbone.blocks.3.norm1
-      - backbone.blocks.4.norm1
-      - backbone.blocks.5.norm1
-      - backbone.blocks.6.norm1
-      - backbone.blocks.7.norm1
-      - backbone.blocks.8.norm1
-      - backbone.blocks.9.norm1
-      - backbone.blocks.10.norm1
-      - backbone.blocks.11.norm1
-    split: val
-    interval: *val_interval
-    image_indices: [0, 5, 10]
+    renderer: classification_grad_cam
+    trigger:
+      interval: *val_interval
+    hook:
+      # 每个编码器块取注意力计算前的特征，按配置顺序拼在同一张图中
+      layers: custom
+      layer_names:
+        - backbone.blocks.0.norm1
+        - backbone.blocks.1.norm1
+        - backbone.blocks.2.norm1
+        - backbone.blocks.3.norm1
+        - backbone.blocks.4.norm1
+        - backbone.blocks.5.norm1
+        - backbone.blocks.6.norm1
+        - backbone.blocks.7.norm1
+        - backbone.blocks.8.norm1
+        - backbone.blocks.9.norm1
+    data:
+      data_source: val
+      sample_indices: [0, 5, 10]
+    params:
+      columns: 5
 
 # —————————————————————————————————————————— 评测配置 ————————————————————————————————————————
 metrics:
   - type: Accuracy
+  - type: WrongConfidence
+    name: wrong_confidence
 
 evaluator:
   checkpoint_path: experiments/ViT/outputs/checkpoints/last.pt

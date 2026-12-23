@@ -1,5 +1,6 @@
 import torch
-from ..trackers import LossTracker
+
+from core import Config
 from .base_runner import BaseRunner
 
 
@@ -15,78 +16,79 @@ class TrainRunner(BaseRunner):
                  scheduler = None,
                  *, device,
                  config = None,
-                 callback_manager = None):
+                 monitor = None):
 
-        super().__init__(task, device, data_manager, callback_manager = callback_manager)
+        super().__init__(task, device, data_manager, monitor = monitor)
         self.config = config
         self.optimizer = optimizer
         self.scheduler = scheduler
-        self.loss_tracker = LossTracker()
         self.epoch = 0
         self.best_val_loss = float("inf")
 
-    def fit(self, epochs, val_interval):
+    @classmethod
+    def build(cls, config, **kwargs):
         """
-            完整的训练过程，参数epoch个数，多少epoch验证一次
+            训练轮数默认一轮，val_interval 为 0 时不验证
         """
+        defaults = {
+            "epochs": 1,
+            "val_interval": 0,
+            "resume_path": None
+        }
+        config["trainer"] = Config.merge_config(defaults, config.get("trainer") or {})
+        return cls(config = config, **kwargs)
+
+    def fit(self, epochs = None, val_interval = None):
+        """
+            使用本次训练配置，直接传入的轮数和验证间隔优先
+        """
+        if epochs is None:
+            epochs = self.config["trainer"]["epochs"]
+        if val_interval is None:
+            val_interval = self.config["trainer"]["val_interval"]
+
         train_loader = self.data_manager.get("train")
         val_loader = self.data_manager.loaders.get("val")
-        self.data_store.clear("history")
-        with self._session("train", train_loader, val_loader):
-            self.callback_manager.call("on_train_begin", self)
+        with self.monitor.session(self, "train", train_loader, val_loader):
+            self.monitor.emit("on_train_begin", self)
 
             for epoch in range(self.epoch + 1, epochs + 1):
-                with self.data_store.lifetime("epoch"):
-                    self._run_epoch(epoch, epochs, val_interval)
+                self.epoch = epoch
+                with self.monitor.epoch(self, epochs):
+                    self._run_epoch(val_interval)
 
-            self._end("on_train_end")
+            self.monitor.emit("on_train_end", self)
 
-    def _run_epoch(self, epoch, epochs, val_interval):
-        self.epoch = epoch
-        self.sample_plan.reset(epoch, epochs)
-        self.callback_manager.call("on_epoch_begin", self)
-
+    def _run_epoch(self, val_interval):
         # 记录本轮实际使用的学习率，调度器在本轮结束后更新
         rates = {}
         for index, group in enumerate(self.optimizer.param_groups, start = 1):
             name = "lr" if len(self.optimizer.param_groups) == 1 else f"lr_{index}"
             rates[name] = float(group["lr"])
-        self._record_epoch("learning_rates", rates)
 
-        self._record_epoch("train_losses", self.train_one_epoch())
-
-        if val_interval > 0 and epoch % val_interval == 0:
-            self.validate()
+        self.train_one_epoch()
+        results = {"learning_rates": rates}
+        if val_interval > 0 and self.epoch % val_interval == 0:
+            results.update(self.validate())
 
         if self.scheduler is not None:
             self.scheduler.step()
 
-        self._run_fixed_samples()
-        self._end("on_epoch_end")
-
-    def _record_epoch(self, name, values):
-        self.data_store.set(name, values, scope = "epoch")
-        self.data_store.append(name, values, step = self.epoch)
+        self.monitor.emit("on_epoch_end", self, **results)
 
     def train_one_epoch(self):
         """
             训练一个epoch
         """
         self.task.train()
-        self.loss_tracker.reset()
 
         for index, batch in enumerate(self.data_manager.get("train")):
             with self._batch_context(index, batch):
                 self.optimizer.zero_grad()
                 result = self.task.training_step(self.batch)
-
-                # 累计各项损失，只用主损失反向传播
-                losses = self.task.record_losses(result)
-                self.loss_tracker.update(losses)
-                losses["loss"].backward()
+                loss = self._report_loss(result, self.batch)
+                loss.backward()
                 self.optimizer.step()
-
-        return self.loss_tracker.compute()
 
     @torch.no_grad()
     def validate(self):
@@ -95,32 +97,30 @@ class TrainRunner(BaseRunner):
         """
         val_loader = self.data_manager.loaders.get("val")
         if val_loader is None:
-            return None
+            return {}
 
         self.task.eval()
         self.task.reset_metrics()
-        self.loss_tracker.reset()
 
-        for batch in val_loader:
-            batch = self._move_batch(batch)
-
-            with self.data_store.lifetime("batch"):
+        for index, batch in enumerate(val_loader):
+            with self.monitor.validation_batch(self, batch, index):
+                batch = self._move_batch(batch)
                 result = self.task.validation_step(batch)
-                losses = self.task.record_losses(result)
-                self.loss_tracker.update(losses)
+                self._report_loss(result, batch)
 
-        self._record_epoch("val_losses", self.loss_tracker.compute())
+        results = {}
         metrics = self.task.compute_metrics()
         if metrics:
-            self._record_epoch("metrics", metrics)
+            results["metrics"] = metrics
+        return results
 
-    def _run_fixed_samples(self):
+    def _report_loss(self, result, batch):
         """
-            按本轮的采样计划执行钩子，不参与训练和验证统计
+            只上报训练和验证产生的损失，主损失保留计算图用于反向传播
         """
-        for batch, samples in self.sample_plan.fixed_batches():
-            with self.data_store.lifetime("batch"), self._sample_callbacks(samples):
-                self.task.hook_step(self._move_batch(batch), samples, self.epoch)
+        losses = self.task.loss_dict(result)
+        self.monitor.emit("on_loss", self, losses = losses, batch_size = self.task.get_batch_size(batch))
+        return losses["loss"]
 
     def load_checkpoint(self, path):
         """

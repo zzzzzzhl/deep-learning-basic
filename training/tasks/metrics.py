@@ -101,6 +101,11 @@ def compute_ap(scores, correct, target_count):
     if scores.ndim != 1 or correct.shape != scores.shape:
         raise ValueError("scores 和 correct 必须是长度相同的一维数据")
 
+    return _compute_ap(scores, correct, target_count)
+
+
+def _compute_ap(scores, correct, target_count):
+    """单类 AP 和多类 mAP 共用已整理好的得分与匹配结果。"""
     if target_count < correct.sum().item():
         raise ValueError("匹配成功的预测框数量不能超过真实目标总数")
 

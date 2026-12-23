@@ -1,6 +1,6 @@
 from torch import nn
 from core import MODULES
-from core.builder import build_pooling
+from ..builder import build_pooling
 
 
 @MODULES.register("ClassificationHead")

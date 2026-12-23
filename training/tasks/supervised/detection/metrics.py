@@ -2,7 +2,7 @@ import torch
 
 from core import METRICS
 from utils.ops import match_boxes, normalize_boxes
-from ...metrics import compute_ap, compute_counts, compute_f1, compute_precision, compute_recall
+from ...metrics import _compute_ap, compute_counts, compute_f1, compute_precision, compute_recall
 
 
 """
@@ -30,7 +30,7 @@ def compute_map(scores, labels, correct, target_labels):
     for label in torch.unique(target_labels):
         mask = labels == label
         target_count = (target_labels == label).sum().item()
-        ap = compute_ap(scores[mask], correct[mask], target_count)
+        ap = _compute_ap(scores[mask], correct[mask], target_count)
         ap_list.append(ap)
 
     if not ap_list:

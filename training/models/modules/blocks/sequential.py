@@ -1,5 +1,6 @@
 from torch import nn
-from core import MODULES, builder
+from core import MODULES
+from ..builder import build_layers
 
 
 """
@@ -18,7 +19,7 @@ class SequentialBlock(nn.Sequential):
     is_feature_block = False
 
     def __init__(self, layers, in_channels = None):
-        modules, out_channels = builder.build_layers(layers, in_channels)
+        modules, out_channels = build_layers(layers, in_channels)
         super().__init__(*modules)
         self.out_channels = out_channels
 

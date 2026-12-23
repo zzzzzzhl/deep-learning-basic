@@ -1,6 +1,7 @@
 import torch
 
-from core import TASKS, builder
+from core import TASKS
+from ..factory import build_loss, build_metrics
 from ..base_task import BaseTask
 
 
@@ -8,22 +9,21 @@ from ..base_task import BaseTask
 class SupervisedTask(BaseTask):
     """复用输入和目标成对出现的监督学习流程。"""
 
-    def __init__(self, model, criterion, encoder=None, metrics=None):
+    def __init__(self, model, criterion, encoder = None, metrics = None, val_criterion = None):
         super().__init__()
         self.model = model
         self.criterion = criterion
+        self.val_criterion = val_criterion
         self.encoder = encoder
         self.metrics = metrics or {}
 
     @classmethod
-    def from_config(cls, config, model, **kwargs):
-        """
-            复用已构建的模型，为监督任务配置损失函数和指标
-        """
-        criterion = builder.build_loss(config["loss"])
-        metrics = builder.build_metrics(config.get("metrics") or [])
-
-        return cls(model, criterion, metrics = metrics, **kwargs)
+    def _build_params(cls, config):
+        return {
+            "criterion": build_loss(config["loss"]),
+            "val_criterion": build_loss(config.get("val_loss")),
+            "metrics": build_metrics(config.get("metrics") or [])
+        }
 
     def forward(self, x):
         return self.model(x)
@@ -33,6 +33,13 @@ class SupervisedTask(BaseTask):
             默认第一项为主输入，最后一项为标签，其他数据格式可重写此方法
         """
         return batch[0], batch[-1]
+
+    def get_batch_size(self, batch):
+        """
+            按输入样本数量统计，最后一批可能小于配置的 batch_size
+        """
+        inputs, _ = self.unpack_batch(batch)
+        return len(inputs)
 
     def forward_batch(self, batch):
         """
@@ -70,6 +77,9 @@ class SupervisedTask(BaseTask):
         if self.encoder is not None:
             image_size = inputs.shape[-2:]
             targets = self.encoder(targets, image_size)
+        # 未单独配置验证损失时，沿用训练损失
+        if not self.training and self.val_criterion is not None:
+            return self.val_criterion(predictions, targets)
         return self.criterion(predictions, targets)
 
     def _hook_targets(self, batch, predictions, names, losses):

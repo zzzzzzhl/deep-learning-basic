@@ -1,5 +1,6 @@
 from torch import nn
-from core import MODULES, builder
+from core import MODULES
+from ..builder import build_module, build_norm
 
 
 """
@@ -83,8 +84,8 @@ class AttentionBlock(nn.Module):
 
     def __init__(self, in_channels, norm, attention):
         super().__init__()
-        self.norm = builder.build_norm(norm, in_channels)
-        self.attention = builder.build_module(attention, embed_dim = in_channels)
+        self.norm = build_norm(norm, in_channels)
+        self.attention = build_module(attention, embed_dim = in_channels)
         self.out_channels = in_channels
 
     def forward(self, x):

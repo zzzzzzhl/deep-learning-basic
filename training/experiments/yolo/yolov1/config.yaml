@@ -55,7 +55,6 @@ models:
 # —————————————————————————————————————————— VOC2007 数据集 ————————————————————————————————————————
 data:
   batch_size: 32
-  num_workers: 0
   collate_fn: DetectionCollate
 
   train_datasets:
@@ -115,9 +114,9 @@ trainer:
 evaluator:
   # 仅独立评测时加载完整任务权重
   checkpoint_path: *yolov1_checkpoint
-  # 控制参与指标计算的范围，all 全部测试集，image 单张图片，batch 指定批次
+  # 控制参与指标计算的范围，all 全部测试集，sample 单个样本，batch 指定批次
   mode: all
-  # 图片或批次的索引从 0 开始，all 模式忽略该值
+  # 样本或批次的索引从 0 开始，all 模式忽略该值
   index: 0
   # batch 模式可选择多个批次，未指定时使用 index
   # batch_indices: [0, 3, 5]
@@ -128,45 +127,55 @@ visualization:
   feature_map:
     renderer: feature_map
     # 缓存预处理后的训练样本，每 5 轮用当前权重绘制一次
-    interval: 5
-    image_indices: [0, 5, 10]
+    trigger:
+      interval: 5
+    data:
+      sample_indices: [0, 5, 10]
 
   train_detection:
     # 与特征图共享第 0 张图片和同一次前向计算
     renderer: detection
-    stage: train
-    event: on_epoch_end
-    interval: 5
-    index: 0
+    trigger:
+      stage: train
+      event: on_epoch_end
+      interval: 5
+    data:
+      index: 0
 
   # 划分完成后缓存验证集第 0 张图片，特征图和检测图共用一次推理
   val_feature_map:
     renderer: feature_map
-    stage: train
-    split: val
-    fixed: true
-    interval: 5
-    index: 0
+    trigger:
+      stage: train
+      interval: 5
+    data:
+      data_source: val
+      fixed: true
+      index: 0
 
   val_detection:
     renderer: detection
-    stage: train
-    split: val
-    fixed: true
-    interval: 5
-    index: 0
+    trigger:
+      stage: train
+      interval: 5
+    data:
+      data_source: val
+      fixed: true
+      index: 0
 
   detection:
     renderer: detection
-    stage: eval
-    event: on_batch_end
-    # 只控制绘图，索引从本次评测的第 0 张图片或第 0 批开始
-    # image 指定图片，batch 指定批次，all 绘制全部评测图片
-    mode: image
-    index: 0
-    # image 模式可指定多张图片
-    # image_indices: [0, 5, 10]
-    # batch 模式可指定多个批次，未指定时使用 index
-    # batch_indices: [0, 3, 5]
-    # 每批最多绘制的图片数量，null 表示不限制
-    max_images: null
+    trigger:
+      stage: eval
+      event: on_batch_end
+    data:
+      # 只控制绘图，索引从本次评测的第 0 个样本或第 0 批开始
+      # sample 指定样本，batch 指定批次，all 绘制全部评测图片
+      mode: sample
+      index: 0
+      # sample 模式可指定多个样本
+      # sample_indices: [0, 5, 10]
+      # batch 模式可指定多个批次，未指定时使用 index
+      # batch_indices: [0, 3, 5]
+      # 每批最多绘制的样本数量，null 表示不限制
+      max_samples: null

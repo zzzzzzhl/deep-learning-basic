@@ -7,17 +7,15 @@ from .tracker import ClassificationTracker
 class ClassificationTask(SupervisedTask):
     """复用监督学习训练流程，独立评估时按配置统计分类指标。"""
 
-    def __init__(self, model, criterion, metrics=None, encoder=None):
-        super().__init__(model, criterion, encoder=encoder, metrics=metrics)
-        self.metric_tracker = ClassificationTracker(self.metrics)
+    default_config = {
+        "metrics": [{"type": "Accuracy"}]
+    }
 
-    @classmethod
-    def from_config(cls, config, model):
-        """
-            分类任务未指定指标时默认计算准确率
-        """
-        config.setdefault("metrics", [{"type": "Accuracy"}])
-        return super().from_config(config, model)
+    def __init__(self, model, criterion, metrics = None, encoder = None, val_criterion = None):
+        super().__init__(
+            model, criterion, encoder = encoder, metrics = metrics, val_criterion = val_criterion
+        )
+        self.metric_tracker = ClassificationTracker(self.metrics)
 
     def get_target_score(self, predictions):
         """

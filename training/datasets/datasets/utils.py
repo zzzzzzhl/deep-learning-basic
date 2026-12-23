@@ -1,7 +1,7 @@
 import torch
 from torch.utils.data import ConcatDataset, Subset, random_split
 
-from core import COLLATES, DATASETS, SPLITTERS, builder
+from core import COLLATES, DATASETS, SPLITTERS, TRANSFORMS, builder
 from .base import TransformedDataset
 from .transforms import build_transform
 
@@ -12,7 +12,7 @@ from .transforms import build_transform
 
 def build_dataset(config, **kwargs):
     """根据注册名称和配置构建单个数据集。"""
-    return builder.build_from_config(config, DATASETS, **kwargs)
+    return builder.build(config, DATASETS, **kwargs)
 
 
 def build_datasets(configs, transform = None):
@@ -25,14 +25,10 @@ def build_datasets(configs, transform = None):
     if isinstance(configs, (dict, str)):
         configs = [configs]
 
+    params = {} if transform is None else {"transform": transform}
     datasets = []
     for config in configs:
-        if transform is None:
-            dataset = build_dataset(config)
-        else:
-            dataset = build_dataset(config, transform = transform)
-
-        datasets.append(dataset)
+        datasets.append(build_dataset(config, **params))
 
     return concat_datasets(datasets)
 
@@ -48,22 +44,18 @@ def build_train_datasets(config):
         raise ValueError("训练需要配置 train_datasets")
 
     # 先划分数据集，避免验证集参与归一化参数统计
-    splitter = build_splitter(config["splitter"])
-
+    splitter = builder.build(config.get("splitter"), SPLITTERS)
     if splitter is not None:
         if val is not None:
             raise ValueError("不能同时配置 splitter 和 val_datasets")
 
         train, val = splitter(train)
 
-    # 记录本次训练使用的归一化参数，保存权重时一起写入
-    normalize = _get_normalize(config, train)
-    if normalize is not None:
-        config["normalize"] = normalize
+    _prepare_transform_data(config, train)
 
     # 训练集和验证集分别配置预处理，读取样本时执行
-    train_transform = build_transform(config.get("train_transform"), normalize)
-    val_transform = build_transform(config.get("val_transform"), normalize)
+    train_transform = build_transform(config.get("train_transform"), config)
+    val_transform = build_transform(config.get("val_transform"), config)
 
     train = TransformedDataset(train, train_transform)
 
@@ -82,7 +74,7 @@ def build_test_dataset(config):
         transform = config.get("val_transform")
 
     # 独立评测只使用配置或权重中的参数，不从测试集统计
-    test_transform = build_transform(transform, config.get("normalize"))
+    test_transform = build_transform(transform, config)
     test = build_datasets(config.get("test_datasets"), test_transform)
     if test is None or len(test) == 0:
         raise ValueError("请配置非空的测试集 test_datasets")
@@ -137,13 +129,6 @@ def concat_datasets(datasets):
 —————————————————————————————————————————— 训练集与验证集划分 ——————————————————————————————————————————
 """
 
-def build_splitter(config):
-    """
-        创建数据划分函数，输入数据集，返回训练集和验证集
-    """
-    return builder.build_callable(config, SPLITTERS)
-
-
 @SPLITTERS.register("RandomSplit")
 def random_splitter(dataset, val_size, seed = 42):
     """
@@ -197,32 +182,73 @@ def compute_mean_std(dataset):
     return mean.tolist(), std.tolist()
 
 
-def _get_normalize(config, dataset):
-    """
-        确定本次训练使用的归一化参数，供各数据集和权重保存回调复用
-        手动配置优先，缺少的参数从断点恢复或在原始训练集上统计
-    """
-    for name in ("train_transform", "val_transform", "test_transform"):
-        transforms = config.get(name) or []
-        if callable(transforms):
-            continue
+"""
+—————————————————————————————————————————— 变换配置 ——————————————————————————————————————————
+"""
 
-        for transform in transforms:
-            if transform == "Normalize":
-                transform = {"type": transform}
-            if not isinstance(transform, dict) or transform.get("type") != "Normalize":
+def get_transform_config(config, name):
+    """
+        查看指定阶段补齐后的变换参数，不创建变换实例
+    """
+    return _resolve_transforms(config.get(name), config)
+
+
+def _resolve_transforms(configs, data):
+    """
+        变换可通过 build_params(params, data) 从当前数据配置补齐参数
+    """
+    if configs is None or callable(configs):
+        return configs
+
+    steps = []
+    for config in configs:
+        item, _, params = builder.resolve_component(config, TRANSFORMS, data)
+        step = {"type": item["type"], **params}
+        if "transforms" in step:
+            step["transforms"] = _resolve_transforms(step["transforms"], data)
+        steps.append(step)
+
+    return steps
+
+
+def _prepare_transform_data(config, dataset):
+    """
+        划分训练集后，每种变换只准备一次共享数据，优先使用训练阶段的配置
+    """
+    names = (
+        "train_transform", "train_batch_transform",
+        "val_transform", "val_batch_transform",
+        "test_transform", "test_batch_transform"
+    )
+    prepared = set()
+    for field in names:
+        for step in _iter_transforms(config.get(field)):
+            name = step["type"]
+            if name not in TRANSFORMS:
                 continue
 
-            params = (config.get("normalize") or {}).copy()
-            params.update(transform)
-            if "mean" not in params or "std" not in params:
-                mean, std = compute_mean_std(dataset)
-                params.setdefault("mean", mean)
-                params.setdefault("std", std)
+            component = TRANSFORMS.get(name)
+            prepare = getattr(component, "prepare_data", None)
+            if prepare is not None and component not in prepared:
+                params = step.copy()
+                params.pop("type")
+                prepare(params, config, dataset)
+                prepared.add(component)
 
-            return {"mean": params["mean"], "std": params["std"]}
 
-    return None
+def _iter_transforms(transforms):
+    """
+        遍历预处理配置，包括组合变换中的子变换
+    """
+    if transforms is None or callable(transforms):
+        return
+
+    for transform in transforms:
+        if isinstance(transform, str):
+            transform = {"type": transform}
+        yield transform
+        if "transforms" in transform:
+            yield from _iter_transforms(transform["transforms"])
 
 
 """
@@ -231,7 +257,7 @@ def _get_normalize(config, dataset):
 
 def build_collate(config):
     """根据配置创建批次组装函数。"""
-    return builder.build_callable(config, COLLATES)
+    return builder.build(config, COLLATES)
 
 
 @COLLATES.register("DetectionCollate")
