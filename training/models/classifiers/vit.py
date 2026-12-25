@@ -66,7 +66,7 @@ def _build_vit(patch_size, embed_dim, depth, num_heads,
 —————————————————————————————————————————— 常用 ViT 组合 ——————————————————————————————————————————
 """
 
-@MODELS.register("ViTTiny16")
+@MODELS.register("ViTTiny16", stem = "ViTStem")
 def vit_tiny16(**kwargs):
     """
         ViT-Tiny/16，使用 16 × 16 的图像块，每个注意力头分配 64 维特征
@@ -77,7 +77,7 @@ def vit_tiny16(**kwargs):
     )
 
 
-@MODELS.register("ViTSmall16")
+@MODELS.register("ViTSmall16", stem = "ViTStem")
 def vit_small16(**kwargs):
     """
         ViT-Small/16，使用 16 × 16 的图像块，包含 12 个编码器块
@@ -88,7 +88,7 @@ def vit_small16(**kwargs):
     )
 
 
-@MODELS.register("ViTBase16")
+@MODELS.register("ViTBase16", stem = "ViTStem")
 def vit_base16(**kwargs):
     """
         ViT-Base/16，使用 16 × 16 的图像块，包含 12 个编码器块
@@ -99,7 +99,7 @@ def vit_base16(**kwargs):
     )
 
 
-@MODELS.register("ViTLarge16")
+@MODELS.register("ViTLarge16", stem = "ViTStem")
 def vit_large16(**kwargs):
     """
         ViT-Large/16，使用 16 × 16 的图像块，包含 24 个编码器块
@@ -110,7 +110,7 @@ def vit_large16(**kwargs):
     )
 
 
-@MODELS.register("ViTHuge14")
+@MODELS.register("ViTHuge14", stem = "ViTStem")
 def vit_huge14(**kwargs):
     """
         ViT-Huge/14，使用 14 × 14 的图像块，包含 32 个编码器块

@@ -32,11 +32,11 @@ class CIFARDataset(BaseDataset):
         return image, label
 
 
-@DATASETS.register("cifar10")
+@DATASETS.register("cifar10", num_classes = 10, in_channels = 3)
 class CIFAR10Dataset(CIFARDataset):
     dataset_class = CIFAR10
 
 
-@DATASETS.register("cifar100")
+@DATASETS.register("cifar100", num_classes = 100, in_channels = 3)
 class CIFAR100Dataset(CIFARDataset):
     dataset_class = CIFAR100

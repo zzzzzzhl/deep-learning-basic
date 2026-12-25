@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import torch
 from torch.utils.data import ConcatDataset, Subset, random_split
 
@@ -9,6 +11,25 @@ from .transforms import build_transform
 """
 —————————————————————————————————————————— 数据集构建 ——————————————————————————————————————————
 """
+
+def classification_data(name, batch_size, image_size):
+    """分类预设按模型需要缩放图片，使用训练集统计值归一化各个划分。"""
+    data_dir = Path(__file__).resolve().parents[1] / "data" / name
+    dataset = {"type": name, "data_dir": str(data_dir)}
+    transforms = []
+    if image_size is not None:
+        transforms.append({"type": "Resize", "size": [image_size, image_size]})
+    transforms.append({"type": "Normalize"})
+
+    return {
+        "batch_size": batch_size,
+        "train_datasets": [{**dataset, "train": True}],
+        "test_datasets": [{**dataset, "train": False}],
+        "splitter": {"type": "RandomSplit", "val_size": 5000},
+        "train_transform": transforms,
+        "val_transform": transforms
+    }
+
 
 def build_dataset(config, **kwargs):
     """根据注册名称和配置构建单个数据集。"""

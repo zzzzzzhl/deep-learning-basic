@@ -69,7 +69,7 @@ def _build_resnet(block, repeats,
     return ResNet(stem = stem_config, backbone = backbone_config, head = head)
 
 
-@MODELS.register("ResNet18")
+@MODELS.register("ResNet18", stem = "ConvBlock")
 def resnet18(**kwargs):
     """
         18 层残差网络，四个阶段各使用 2 个基础残差块
@@ -77,7 +77,7 @@ def resnet18(**kwargs):
     return _build_resnet("BasicBlock", [2, 2, 2, 2], **kwargs)
 
 
-@MODELS.register("ResNet34")
+@MODELS.register("ResNet34", stem = "ConvBlock")
 def resnet34(**kwargs):
     """
         34 层残差网络，四个阶段分别使用 3、4、6、3 个基础残差块
@@ -85,7 +85,7 @@ def resnet34(**kwargs):
     return _build_resnet("BasicBlock", [3, 4, 6, 3], **kwargs)
 
 
-@MODELS.register("ResNet50")
+@MODELS.register("ResNet50", stem = "ConvBlock")
 def resnet50(**kwargs):
     """
         50 层残差网络，四个阶段分别使用 3、4、6、3 个瓶颈残差块
@@ -93,7 +93,7 @@ def resnet50(**kwargs):
     return _build_resnet("Bottleneck", [3, 4, 6, 3], **kwargs)
 
 
-@MODELS.register("ResNet101")
+@MODELS.register("ResNet101", stem = "ConvBlock")
 def resnet101(**kwargs):
     """
         101 层残差网络，四个阶段分别使用 3、4、23、3 个瓶颈残差块
@@ -101,7 +101,7 @@ def resnet101(**kwargs):
     return _build_resnet("Bottleneck", [3, 4, 23, 3], **kwargs)
 
 
-@MODELS.register("ResNet152")
+@MODELS.register("ResNet152", stem = "ConvBlock")
 def resnet152(**kwargs):
     """
         152 层残差网络，四个阶段分别使用 3、8、36、3 个瓶颈残差块

@@ -5,7 +5,7 @@ from pathlib import Path
 from core import DATASETS
 from .base import BaseDataset
 
-@DATASETS.register("mnist")
+@DATASETS.register("mnist", num_classes = 10, in_channels = 1)
 class MNISTDataset(BaseDataset):
     def __init__(self, data_dir, train = True, transform = None):
         super().__init__(data_dir, transform)

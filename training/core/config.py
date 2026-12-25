@@ -23,7 +23,11 @@ class Config:
         """
         with Path(config_path).open(encoding = "utf-8") as file:
             config = yaml.safe_load(file) or {}
+        return cls.prepare(config, overrides)
 
+    @classmethod
+    def prepare(cls, config, overrides = None):
+        """为本次实验合并临时参数并记录生效配置。"""
         for name, value in (overrides or {}).items():
             if value == {}:
                 config[name] = {}

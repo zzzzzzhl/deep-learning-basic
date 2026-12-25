@@ -15,8 +15,8 @@ class Experiment:
         统一管理实验配置、模型和数据，按运行模式协调训练与评测
     """
 
-    def __init__(self, config_path, overrides = None):
-        self._load_config(config_path, overrides)
+    def __init__(self, config_path = None, overrides = None, *, args = None):
+        self._load_config(config_path, overrides, args)
         self._init_device()
         self._init_task()
         self.trainer = None
@@ -121,10 +121,26 @@ class Experiment:
             checkpoint_path = checkpoint_path
         )
 
-    def _load_config(self, config_path, overrides):
-        """读取实验配置，保留配置文件路径用于定位输出目录。"""
-        self.config_path = Path(config_path).resolve()
-        self.config = Config.load(self.config_path, overrides)
+    def _load_config(self, config_path, overrides, args):
+        """从 YAML 或分类实验参数生成配置，统一使用实验目录保存结果。"""
+        if config_path is None and args is None:
+            raise ValueError("请提供 config_path 或 args")
+
+        if config_path is not None:
+            self.config_path = Path(config_path).resolve()
+            self.directory = self.config_path.parent
+            self.config = Config.load(self.config_path, overrides)
+            if args is not None:
+                from tasks import ClassificationTask
+
+                ClassificationTask.apply_args(self.config, args)
+            return
+
+        from tasks import ClassificationTask
+
+        self.config_path = None
+        self.directory = Path(getattr(args, "directory", ".")).resolve()
+        self.config = Config.prepare(ClassificationTask.config_from_args(args), overrides)
 
     def _init_device(self):
         """先分配数据加载进程，再为主进程设置线程数和运行设备。"""
@@ -137,5 +153,5 @@ class Experiment:
         self.task = builder.build_task(self.config, self.model_manager)
         self.task.to(self.device)
         self.monitor = builder.build_monitoring_manager(
-            self.config, task = self.task, directory = self.config_path.parent
+            self.config, task = self.task, directory = self.directory
         )
