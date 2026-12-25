@@ -18,6 +18,7 @@ class ViTBackbone(nn.Module):
         drop_path_rate：残差分支的最大丢弃概率，默认关闭
         block：编码器块配置，每一层独立构建
         layers：按 block1、block2 等名称单独配置编码器块
+        insert：按原始编码器块下标插入模块，0 表示第一个块之前
         norm：最后一个编码器块输出的归一化层配置
         pool：cls 取分类标记，mean 取序列平均值，None 保留全部 Token
     """
@@ -32,7 +33,7 @@ class ViTBackbone(nn.Module):
         "norm": {"type": "LayerNorm"}
     }
 
-    def __init__(self, embed_dim, depth, block, norm, pool, layers, drop_path_rate):
+    def __init__(self, embed_dim, depth, block, norm, pool, layers, drop_path_rate, insert = None):
         super().__init__()
 
         if pool not in ("cls", "mean", None):
@@ -51,7 +52,7 @@ class ViTBackbone(nn.Module):
             blocks[f"block{block_idx}"] = config
 
         blocks = merge_component_config(blocks, layers)
-        self.blocks = SequentialBlock(blocks, embed_dim)
+        self.blocks = SequentialBlock(blocks, embed_dim, insert = insert)
         self.out_channels = self.blocks.out_channels
         self.norm = build_norm(norm, self.out_channels)
 

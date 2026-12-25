@@ -17,13 +17,14 @@ class ResNetBackbone(SequentialBlock):
         repeats：各阶段的残差块数量
         strides：各阶段第一个残差块的步长
         layers：按 stage1、block1 等名称覆盖预设
+        insert：按原始阶段下标插入模块，阶段内部可在 layers.stageN.insert 中配置
     """
 
     default_config = {
         "layers": {}
     }
 
-    def __init__(self, in_channels, block, channels, strides, layers, repeats):
+    def __init__(self, in_channels, block, channels, strides, layers, repeats, insert = None):
         if isinstance(block, str):
             block = {"type": block}
         else:
@@ -48,4 +49,4 @@ class ResNetBackbone(SequentialBlock):
             }
 
         stages = merge_component_config(stages, layers)
-        super().__init__(stages, in_channels)
+        super().__init__(stages, in_channels, insert = insert)
