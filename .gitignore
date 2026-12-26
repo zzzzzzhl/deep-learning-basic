@@ -50,3 +50,4 @@ outputs/
 **/sample.py
 
 !/training/experiments/yolo/yolov1/doc/**
+!/training/experiments/ViT/doc/**
