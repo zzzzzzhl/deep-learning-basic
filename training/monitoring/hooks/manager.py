@@ -314,6 +314,9 @@ class HookManager(BaseManager):
             for key, current in self.hooks.items():
                 if isinstance(current, LayerHook) and current.module is module:
                     raise ValueError(f"当前层已由 {key} 采集，请共用该层的数据")
+
+        # 先交给当前会话管理，退出时统一移除已挂载的层。
+        self.hooks[name] = hook
         if isinstance(hook, Hook):
             hook.register(module, self)
             if not isinstance(hook, LayerHook):
@@ -321,4 +324,3 @@ class HookManager(BaseManager):
                     self.functions[path, name] = (group, hook)
         else:
             hook.register(module)
-        self.hooks[name] = hook

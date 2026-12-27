@@ -1,6 +1,6 @@
 import torch
 from torch import nn
-
+import math
 from core import MODULES
 from ..builder import build_module
 
@@ -118,3 +118,72 @@ class PositionEmbedding(nn.Module):
         x = x + self.position
 
         return x
+
+"""
+—————————————————————————————————————————— 时间步嵌入 ——————————————————————————————————————————
+"""
+
+@MODULES.register("SinusoidalTimeEmbedding")
+class SinusoidalTimeEmbedding(nn.Module):
+    """
+        使用不同频率的正弦和余弦函数对时间步进行编码
+
+        @param embed_dim 时间编码的特征维度，为正偶数
+    """
+
+    def __init__(self, embed_dim):
+        super().__init__()
+
+        half_dim = embed_dim // 2
+
+        frequencies = torch.arange(half_dim, dtype = torch.float32)
+        frequencies = frequencies * (-math.log(10000) / half_dim)
+        frequencies = torch.exp(frequencies)
+
+        self.register_buffer("frequencies", frequencies)
+
+    def forward(self, t):
+        x = t.unsqueeze(1) * self.frequencies
+
+        x = torch.cat([torch.sin(x), torch.cos(x)], dim = -1)
+
+        return x
+
+"""
+—————————————————————————————————————————— 时间映射 ——————————————————————————————————————————
+"""
+
+@MODULES.register("TimeEmbedding")
+class TimeEmbedding(nn.Module):
+    """
+        时间嵌入转换可以学习的特征
+
+        @param embed_dim 时间步编码维度
+        @param time_dim 特征编码维度
+    """
+
+    default_config = {
+        "embedding":{
+            "type" : "SinusoidalTimeEmbedding"
+        },
+        "mlp": {
+            "type" : "MLP",
+            "activation" : "SiLU",
+            "dropout" : 0.0
+        }
+    }
+
+    def __init__(self, embed_dim, time_dim, embedding, mlp):
+        super().__init__()
+
+        self.embedding = build_module(embedding, embed_dim = embed_dim)
+
+        self.mlp = build_module(mlp, embed_dim = embed_dim, hidden_dim = time_dim, out_dim = time_dim)
+        
+    def forward(self, t):
+        x = self.embedding(t)
+        x = self.mlp(x)
+
+        return x
+
+

@@ -28,15 +28,10 @@ def set_cpu_threads(cpu_threads = "auto", interop_threads = "auto", num_workers 
         cpu_threads = min(available, torch.get_num_threads())
     torch.set_num_threads(cpu_threads)
 
-    automatic = interop_threads in _AUTO
-    target = 1 if automatic else interop_threads
-    if target != torch.get_num_interop_threads():
-        try:
-            torch.set_num_interop_threads(target)
-        except RuntimeError:
-            # 自动模式沿用已初始化的线程数，手动配置冲突时保留报错
-            if not automatic:
-                raise
+    if interop_threads in _AUTO:
+        interop_threads = 1
+    if interop_threads != torch.get_num_interop_threads():
+        torch.set_num_interop_threads(interop_threads)
 
     return torch.get_num_threads(), torch.get_num_interop_threads()
 

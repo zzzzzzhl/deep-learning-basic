@@ -93,10 +93,7 @@ def _set_channels(component, params, channels, names, config = None):
     if config is None:
         config = params
 
-    try:
-        parameters = inspect.signature(component).parameters
-    except (TypeError, ValueError):
-        return
+    parameters = inspect.signature(component).parameters
 
     for name in names:
         param = parameters.get(name)

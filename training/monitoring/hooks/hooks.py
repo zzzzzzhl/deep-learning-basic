@@ -55,17 +55,13 @@ class Hook:
         if not isinstance(module, dict):
             module = {None: module}
 
-        try:
-            for path, target in module.items():
-                key = (target, self.event)
-                if key not in groups:
-                    groups[key] = HookGroup(target, self.event, manager)
-                group = groups[key]
-                group.hooks.append(self)
-                self.handles[path] = group
-        except Exception:
-            self.remove()
-            raise
+        for path, target in module.items():
+            key = (target, self.event)
+            if key not in groups:
+                groups[key] = HookGroup(target, self.event, manager)
+            group = groups[key]
+            group.hooks.append(self)
+            self.handles[path] = group
 
     def enable(self):
         self.enabled = True
