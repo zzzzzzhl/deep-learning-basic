@@ -1,5 +1,5 @@
 from torch import nn
-from core import MODULES
+from core import Config, MODULES
 from core.builder import merge_component_config
 from ..builder import build_norm
 from ..blocks import SequentialBlock
@@ -45,10 +45,10 @@ class ViTBackbone(nn.Module):
         # 按深度线性增加丢弃概率，单独配置的层可以覆盖对应的概率
         blocks = {}
         for block_idx in range(1, depth + 1):
-            config = block.copy()
+            config = block
             if drop_path_rate:
                 scale = (block_idx - 1) / (depth - 1) if depth > 1 else 1.0
-                config["drop_path_rate"] = drop_path_rate * scale
+                config = Config.merge_config(block, {"drop_path_rate": drop_path_rate * scale})
             blocks[f"block{block_idx}"] = config
 
         blocks = merge_component_config(blocks, layers)

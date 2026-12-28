@@ -251,8 +251,7 @@ def _prepare_transform_data(config, dataset):
             component = TRANSFORMS.get(name)
             prepare = getattr(component, "prepare_data", None)
             if prepare is not None and component not in prepared:
-                params = step.copy()
-                params.pop("type")
+                _, params = builder.split_param(step, "type")
                 prepare(params, config, dataset)
                 prepared.add(component)
 

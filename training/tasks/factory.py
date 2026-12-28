@@ -11,14 +11,12 @@ def build_loss(config, **kwargs):
 
 def build_metrics(configs):
     metrics = {}
-    for item in configs:
-        if isinstance(item, str):
-            config = {"type": item}
-        else:
-            config = item.copy()
+    for config in configs:
+        if isinstance(config, str):
+            config = {"type": config}
 
-        name = config.pop("name", config["type"].lower())
+        name, params = builder.split_param(config, "name", config["type"].lower())
         if name in metrics:
             raise ValueError(f"指标名称重复，请配置不同的 name 字段：{name}")
-        metrics[name] = builder.build(config, METRICS)
+        metrics[name] = builder.build(params, METRICS)
     return metrics

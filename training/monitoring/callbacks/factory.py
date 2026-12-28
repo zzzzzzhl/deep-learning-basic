@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from core import CALLBACKS
-from core.builder import merge_component_config, resolve_component
+from core.builder import merge_component_config, resolve_component, split_param
 
 
 """
@@ -124,8 +124,8 @@ def build_callbacks(config, directory = None):
     """
     callbacks = {}
     for name, item in config.items():
-        params = item.copy()
-        component = CALLBACKS.get(params.pop("type"))
+        callback_type, params = split_param(item, "type")
+        component = CALLBACKS.get(callback_type)
         if directory is not None:
             for key in ("log_file", "save_dir"):
                 if params.get(key) is not None:

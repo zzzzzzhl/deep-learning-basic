@@ -91,7 +91,8 @@ def build(config, registry, *, context = None, **kwargs):
         return None
 
     config, component, params = resolve_component(config, registry, context)
-    params.update(kwargs)
+    for name, value in kwargs.items():
+        params[name] = Config.copy_config(value)
 
     if registry.defer and inspect.isfunction(component):
         if params:
@@ -118,17 +119,26 @@ def build_components(configs, registry, **kwargs):
 —————————————————————————————————————————— 组件配置与参数解析 ——————————————————————————————————————————
 """
 
+def split_param(config, name, default = None):
+    """
+        提取指定字段，返回字段值和其余参数，保留原配置
+    """
+    params = dict(config)
+    value = params.pop(name, default)
+    return value, params
+
+
 def resolve_component(config, registry, context = None):
     """
         查找组件，按静态默认值、动态默认值、用户配置的顺序合并参数
-        返回原始配置、组件和构建参数
+        返回原始配置、组件和独立的构建参数
 
         @param context 提供给组件 build_params 的上下文，组件只需返回动态默认值
     """
     if isinstance(config, str):
         config = {"type": config}
 
-    params = config.copy()
+    params = Config.copy_config(config)
     name = params.pop("type")
     component = registry.get(name)
     defaults = getattr(component, "default_config", {})
@@ -139,7 +149,8 @@ def resolve_component(config, registry, context = None):
             dynamic = build_params(params, context)
             defaults = merge_component_config(defaults, dynamic)
 
-    params = merge_component_config(defaults, params)
+    if defaults:
+        params = merge_component_config(Config.copy_config(defaults), params)
     return config, component, params
 
 
@@ -147,20 +158,15 @@ def merge_component_config(defaults, config):
     """
         保留相同组件的默认参数，允许单独替换子模块
     """
-    return Config.merge_config(_component_defaults(defaults, config), config)
-
-
-def _component_defaults(defaults, config):
-    """
-        替换组件类型时，不继承原组件的参数
-    """
     if not isinstance(defaults, dict) or not isinstance(config, dict):
-        return defaults
-    if "type" in defaults and "type" in config and defaults["type"] != config["type"]:
-        return {}
+        return config
 
-    params = defaults.copy()
+    # 替换组件类型时，不继承原组件的参数
+    if "type" in defaults and "type" in config and defaults["type"] != config["type"]:
+        defaults = {}
+
+    params = Config.merge_config(defaults, config, recursive = False)
     for key, value in config.items():
         if key in defaults and isinstance(value, dict):
-            params[key] = _component_defaults(defaults[key], value)
+            params[key] = merge_component_config(defaults[key], value)
     return params

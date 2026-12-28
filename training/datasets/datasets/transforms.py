@@ -246,10 +246,7 @@ def detection_resize(sample, size, mode = "bilinear"):
         boxes = boxes.float()
     scale = boxes.new_tensor([scale_x, scale_y, scale_x, scale_y])
 
-    target = target.copy()
-    target["boxes"] = boxes * scale
-
-    return image, target
+    return image, {**target, "boxes": boxes * scale}
 
 @TRANSFORMS.register("DetectionRandomScale")
 def detection_random_scale(sample, max_ratio):
@@ -282,8 +279,8 @@ def _build_transform(config, context):
 
     name = config["type"]
     if "transforms" in config:
-        config = config.copy()
-        config["transforms"] = build_transform(config["transforms"], context)
+        transforms = build_transform(config["transforms"], context)
+        config = Config.merge_config(config, {"transforms": transforms})
 
     step = builder.build(config, TRANSFORMS, context = context)
     if name in TRANSFORMS:
@@ -404,7 +401,4 @@ def _detection_affine(sample, scale, dx, dy):
     boxes[:, 1::2].clamp_(0, height)
     keep = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
 
-    target = target.copy()
-    target["boxes"] = boxes[keep]
-    target["labels"] = target["labels"][keep]
-    return image, target
+    return image, {**target, "boxes": boxes[keep], "labels": target["labels"][keep]}

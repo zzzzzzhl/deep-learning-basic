@@ -47,9 +47,8 @@ def detection_matches(prediction, target, image_size, iou_threshold):
     """
         将真实框转换为归一化坐标，返回每个预测框的匹配结果
     """
-    target = target.copy()
-    target["boxes"] = normalize_boxes(target["boxes"], image_size)
-    return match_boxes(prediction, target, iou_threshold)
+    boxes = normalize_boxes(target["boxes"], image_size)
+    return match_boxes(prediction, {**target, "boxes": boxes}, iou_threshold)
 
 
 def detection_counts(prediction, target, image_size, iou_threshold):

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from core import Config, RENDERERS
+from core import Config, RENDERERS, builder
 from .callbacks.factory import LIFECYCLE_EVENTS, build_callback_config
 from .hooks.captures import DEFAULT_FIELDS, get_capture_fields
 from .renderer import Renderer
@@ -116,8 +116,8 @@ def build_monitoring_config(config):
             _add_function(name, item, func, settings)
             continue
 
-        request = item.copy()
-        if request.pop("event", "forward") != "forward":
+        event, request = builder.split_param(item, "event", "forward")
+        if event != "forward":
             raise ValueError("capture 挂载在前向事件上，梯度采集请在 fields 中指定 gradients")
         requests[name] = request
 
@@ -156,7 +156,7 @@ def _add_visualization(visualization, requests, settings):
     """
         绘图按需生成采集函数，也可以通过 data.hook 引用已有的采集配置
     """
-    independent = requests.copy()
+    referenced = set()
     for name, item in visualization.items():
         if not item.get("enabled", True):
             continue
@@ -180,10 +180,10 @@ def _add_visualization(visualization, requests, settings):
 
         stage = _add_sample_monitor(name, request, base, item, settings)
         if key is not None and stage == _hook_stage(request):
-            independent.pop(key, None)
+            referenced.add(key)
 
-    for name, request in independent.items():
-        if request.get("enabled", True):
+    for name, request in requests.items():
+        if name not in referenced and request.get("enabled", True):
             _add_sample_monitor(name, request, {}, {}, settings)
 
 
@@ -271,8 +271,7 @@ def _add_sample_monitor(name, request, base, item, settings):
         先读取绘图默认值，再合并独立采集函数和当前绘图项的参数
     """
     defaults = base.get("hook", {})
-    config = base.get("trigger", {}).copy()
-    config.update(defaults)
+    config = Config.merge_config(base.get("trigger", {}), defaults, recursive = False)
     for source in (request, item):
         config.update(source)
         config.update(source.get("data", {}))
@@ -283,7 +282,7 @@ def _add_sample_monitor(name, request, base, item, settings):
     for hook in (defaults, request, item.get("hook", {})):
         params = get_capture_fields(hook.get("func"))
         if params:
-            fields = Config.merge_config(fields, params, deep = True)
+            fields = Config.merge_config(fields, params)
 
     stage, capture, render = _sample_timing(config, item)
     if capture["interval"] <= 0 or not (fields or render):
@@ -297,7 +296,7 @@ def _add_sample_monitor(name, request, base, item, settings):
         if fields == DEFAULT_FIELDS:
             group["func"][name] = "capture"
         else:
-            group["func"][name] = {"type": "capture", "fields": fields}
+            group["func"][name] = {"type": "capture", "fields": Config.copy_config(fields)}
         settings["monitors"][stage][name] = {"hook": capture}
 
     if render:

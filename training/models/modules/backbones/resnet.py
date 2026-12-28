@@ -1,5 +1,5 @@
-from core import MODULES
-from core.builder import merge_component_config
+from core import Config, MODULES
+from core.builder import merge_component_config, split_param
 from ..blocks import SequentialBlock
 
 
@@ -27,9 +27,7 @@ class ResNetBackbone(SequentialBlock):
     def __init__(self, in_channels, block, channels, strides, layers, repeats, insert = None):
         if isinstance(block, str):
             block = {"type": block}
-        else:
-            block = block.copy()
-            block.pop("in_channels", None)
+        _, block = split_param(block, "in_channels")
 
         stages = {}
         settings = zip(channels, repeats, strides, strict = True)
@@ -38,10 +36,10 @@ class ResNetBackbone(SequentialBlock):
 
             # 每个阶段只有第一个残差块使用配置中的步长
             for block_idx in range(1, count + 1):
-                block_config = block.copy()
-                block_config["out_channels"] = out_channels
-                block_config["stride"] = stride if block_idx == 1 else 1
-                blocks[f"block{block_idx}"] = block_config
+                blocks[f"block{block_idx}"] = Config.merge_config(block, {
+                    "out_channels": out_channels,
+                    "stride": stride if block_idx == 1 else 1
+                })
 
             stages[f"stage{stage_idx}"] = {
                 "type": "SequentialBlock",

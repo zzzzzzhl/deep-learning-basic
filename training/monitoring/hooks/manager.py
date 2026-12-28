@@ -101,8 +101,7 @@ class HookManager(BaseManager):
             求导目标按当前批次合并，同名采集的其余参数必须一致
         """
         for name, params in captures.items():
-            config = params.copy()
-            config.pop("targets", None)
+            _, config = builder.split_param(params, "targets")
             if name in settings and settings[name] != config:
                 raise ValueError(f"同一层的 {name} 采集参数不同，请用 name 区分")
             settings[name] = config

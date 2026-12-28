@@ -6,6 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from core import Config
 from datasets import DataManager, get_classes
 from engine import Experiment
 from monitoring.hooks import Hook
@@ -157,9 +158,9 @@ def linear_probe(config_path, checkpoint = None, epochs = 40, seed = 42):
     task.requires_grad_(False)
     torch.manual_seed(seed)
 
-    data = experiment.config["data"].copy()
-    data["train_transform"] = data["val_transform"]
-    manager = DataManager.build(data, "train")
+    data = experiment.config["data"]
+    probe_data = Config.merge_config(data, {"train_transform": data["val_transform"]}, recursive = False)
+    manager = DataManager.build(probe_data, "train")
     train_loader = manager.get("train")
     val_loader = manager.get("val")
     num_classes = len(get_classes(train_loader.dataset))

@@ -1,7 +1,7 @@
 from torch import nn
 
 from core import MODELS
-from .modules.builder import build_layer
+from ..modules.builder import build_layer
 
 
 """

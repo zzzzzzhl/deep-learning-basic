@@ -1,10 +1,9 @@
 import logging
 import inspect
-from copy import deepcopy
 from pathlib import Path
 
 import yaml
-from core import MODELS, MODULES, LOSSES, SPLITTERS
+from core import Config, MODELS, MODULES, LOSSES, SPLITTERS
 from core.builder import merge_component_config
 
 
@@ -68,14 +67,20 @@ def _run_config(config):
     """
         记录本次运行使用的配置，不改动用户传入的参数
     """
-    result = deepcopy(config)
+    result = {}
+    for key, value in config.items():
+        if key == "models":
+            result[key] = {}
+            for name, model in value.items():
+                result[key][name] = _expand_modules(model, MODELS)
+        else:
+            result[key] = Config.copy_config(value)
+
     splitter = result.get("data", {}).get("splitter")
     if isinstance(splitter, (str, dict)):
         result["data"]["splitter"] = _function_config(splitter, SPLITTERS)
     if result.get("loss"):
         result["loss"] = _function_config(result["loss"], LOSSES)
-    for name, model in result.get("models", {}).items():
-        result["models"][name] = _expand_modules(model, MODELS)
     return result
 
 
@@ -98,15 +103,20 @@ def _expand_modules(config, registry = MODULES):
         先展开模型预设，再逐层展开网络块的默认参数
     """
     if isinstance(config, list):
-        config = config.copy()
-        for index, item in enumerate(config):
-            config[index] = _expand_modules(item)
-    elif isinstance(config, dict):
-        config = config.copy()
+        result = []
+        for item in config:
+            result.append(_expand_modules(item))
+        return result
+
+    if isinstance(config, dict):
         name = config.get("type")
+        defaults = {}
         if name in registry:
             defaults = getattr(registry.get(name), "default_config", {})
-            config = merge_component_config(defaults, config)
-        for key, value in config.items():
-            config[key] = _expand_modules(value)
+
+        result = merge_component_config(defaults, config)
+        for key, value in result.items():
+            result[key] = _expand_modules(value)
+        return result
+
     return config

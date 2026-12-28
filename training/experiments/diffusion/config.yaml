@@ -1,0 +1,5 @@
+models:
+  denoiser:
+    type: unet
+    stem:
+      in_channels: 1

@@ -45,6 +45,25 @@ class Config:
         return cls.data.get(name, default)
 
     @staticmethod
+    def copy_config(value):
+        """
+            递归复制配置中的字典和列表，模型、张量等对象沿用原引用
+        """
+        if isinstance(value, dict):
+            result = {}
+            for name, item in value.items():
+                result[name] = Config.copy_config(item)
+            return result
+
+        if isinstance(value, list):
+            result = []
+            for item in value:
+                result.append(Config.copy_config(item))
+            return result
+
+        return value
+
+    @staticmethod
     def merge_config(defaults, overrides, *, recursive = True, deep = False):
         """
             用户配置覆盖默认值，列表和普通值直接替换

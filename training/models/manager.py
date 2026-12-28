@@ -48,8 +48,7 @@ class ModelManager(BaseManager):
         """
         for name, config in configs.items():
             model = self.get(name)
-            params = config.copy()
-            target = params.pop("target", None)
+            target, params = builder.split_param(config, "target")
             if target is not None:
                 model = model.get_submodule(target)
             load_weights(model, **params)
