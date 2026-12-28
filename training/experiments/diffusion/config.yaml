@@ -1,5 +1,32 @@
+task:
+  type: DiffusionTask
+
 models:
   denoiser:
     type: unet
     stem:
       in_channels: 1
+
+# —————————————————————————————————————————— 数据与训练 ——————————————————————————————————————————
+data:
+  batch_size: 64
+  train_datasets:
+    - type: mnist
+      data_dir: datasets/data/mnist
+      train: true
+  splitter:
+    type: RandomSplit
+    val_size: 5000
+  train_transform: &normalize
+    - type: Normalize
+      mean: [0.5]
+      std: [0.5]
+  val_transform: *normalize
+
+optimizer:
+  type: Adam
+  lr: 0.0002
+
+trainer:
+  epochs: 20
+  val_interval: 1

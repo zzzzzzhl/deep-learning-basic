@@ -5,9 +5,10 @@ from .supervised import (
     SupervisedTask, ClassificationTask, ClassificationTracker,
     DetectionTask, DetectionTracker, YOLOv1Task,
 )
+from .diffusion import DiffusionTask
 
 __all__ = [
-    "metrics", "supervised",
-    "BaseTask", "SupervisedTask", "ClassificationTask", "DetectionTask", "YOLOv1Task",
+    "metrics", "supervised", "diffusion",
+    "BaseTask", "SupervisedTask", "ClassificationTask", "DetectionTask", "YOLOv1Task", "DiffusionTask",
     "BaseTracker", "ClassificationTracker", "DetectionTracker",
 ]

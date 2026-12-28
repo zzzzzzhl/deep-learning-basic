@@ -1,5 +1,6 @@
 from pathlib import Path
 import matplotlib.pyplot as plt
+from matplotlib import patheffects
 from matplotlib.ticker import MaxNLocator
 import math
 import torch
@@ -10,6 +11,24 @@ from torchvision.utils import save_image, draw_bounding_boxes
 —————————————————————————————————————————— 训练与验证曲线 ——————————————————————————————————————————
 """
 
+_CURVE_STYLE = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Avenir Next", "Inter", "Segoe UI", "Lato", *plt.rcParams["font.sans-serif"]],
+    "axes.titlesize": 15,
+    "axes.titleweight": "semibold",
+    "axes.titlecolor": "#192B46",
+    "axes.titlepad": 14,
+    "axes.labelsize": 11,
+    "axes.labelweight": "medium",
+    "axes.labelcolor": "#475569",
+    "axes.labelpad": 8,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "legend.fontsize": 10
+}
+
+
+@plt.rc_context(_CURVE_STYLE)
 def plot_curve(x, y, title, save_path, xlabel = "Epoch", ylabel = "Value"):
     """
         绘制曲线并保存图片
@@ -36,6 +55,7 @@ def plot_curve(x, y, title, save_path, xlabel = "Epoch", ylabel = "Value"):
     plt.close()
 
 
+@plt.rc_context(_CURVE_STYLE)
 def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
     """
         将多组曲线画在等大的方框中，标题相同的子图上下对齐
@@ -66,11 +86,11 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
                     first_axis = axis
                     axis.xaxis.set_major_locator(MaxNLocator(integer = True, nbins = 6))
 
-                _draw_curves(axis, curves)
-                axis.set_title(f"{name} · {title}", loc = "left", fontweight = "bold")
+                _draw_curves(axis, curves, row * column_count + column)
+                axis.set_title(f"{name} · {title}", loc = "left")
                 axis.set_xlabel(xlabel)
 
-        figure.savefig(save_path, dpi = 150)
+        figure.savefig(save_path, dpi = 200)
     finally:
         plt.close(figure)
 
@@ -341,11 +361,12 @@ def _curve_columns(rows):
     return columns
 
 
-def _draw_curves(axis, curves):
+def _draw_curves(axis, curves, offset = 0):
     """
         在一个子图中绘制多条曲线，每条曲线使用自己的实际记录点
+        @param offset 当前子图的起始颜色索引
     """
-    colors = ["#1769aa", "#d45b18", "#008574", "#8654b3", "#c03866", "#87651c"]
+    colors = ["#3478F6", "#FF8547", "#16A085", "#8854D0", "#E74C3C", "#87651C"]
     for index, (name, values) in enumerate(curves.items()):
         x = sorted(values)
         y = []
@@ -356,14 +377,38 @@ def _draw_curves(axis, curves):
         if len(x) <= 25:
             marker = "o"
 
-        color = colors[index % len(colors)]
-        axis.plot(x, y, label = name, color = color, marker = marker, markersize = 4)
+        # 绘制曲线和阴影
+        color = colors[(index + offset) % len(colors)]
+        line, = axis.plot(
+            x, y,
+            label = name,
+            color = color,
+            linewidth = 2.8,
+            marker = marker,
+            markersize = 6,
+            markeredgecolor = "white",
+            markeredgewidth = 1.2,
+            solid_capstyle = "round"
+        )
+        line.set_path_effects([
+            patheffects.SimpleLineShadow(offset = (1, -2), shadow_color = color, alpha = 0.25),
+            patheffects.Normal()
+        ])
 
+        # 单条曲线下方填充浅色，保持纵轴范围不变
+        if len(curves) == 1:
+            bottom, top = axis.get_ylim()
+            axis.fill_between(x, y, bottom, color = color, alpha = 0.1)
+            axis.set_ylim(bottom, top)
+
+    axis.set_axisbelow(True)
+    axis.grid(axis = "y", color = "#E2E8F0", linewidth = 0.8)
+    axis.tick_params(colors = "#64748B", length = 0, pad = 8)
     for spine in axis.spines.values():
-        spine.set_color("#98a4b3")
-    axis.grid(axis = "y", alpha = 0.25)
+        spine.set_color("#E2E8F0")
+
     if len(curves) > 1:
-        axis.legend(fontsize = 9, framealpha = 0.9)
+        axis.legend(frameon = False, labelcolor = "#475569")
 
 
 def _draw_boxes(image, boxes, labels, color = "green"):
