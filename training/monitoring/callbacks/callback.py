@@ -233,6 +233,14 @@ class VisualizationCallback(Callback):
         self.renderer = renderer
         self.save_dir = Path(save_dir)
         self.params = params
+        self.paths = None
+        self.epoch = None
+
+    def output_paths(self):
+        """仅被组合图引用时记录路径，同一轮的多个样本按索引区分。"""
+        if self.paths is None:
+            self.paths = {}
+        return self.paths
 
     def render(self, data, context, epoch = None):
         params = {**context, **self.params}
@@ -240,4 +248,9 @@ class VisualizationCallback(Callback):
         if epoch is not None:
             directory = directory / f"epoch_{epoch}"
         params["save_dir"] = directory
-        Renderer.draw(self.renderer, data, params)
+        paths = Renderer.draw(self.renderer, data, params)
+        if self.paths is not None and paths:
+            if epoch != self.epoch:
+                self.paths.clear()
+                self.epoch = epoch
+            self.paths[data.get("index")] = paths

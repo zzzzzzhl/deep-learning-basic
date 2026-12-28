@@ -18,31 +18,36 @@ def build_callback_config(config, settings):
     """
         将构造参数写入 callbacks，将执行规则写入 monitors，返回日志使用的完整配置
     """
-    defaults = {
-        "loss": {"type": "loss", "stage": "train"},
+    items = {
+        "loss": {"func": "loss", "stage": "train"},
         "train_logger": {
-            "type": "logger",
+            "func": "logger",
             "stage": "train",
             "log_file": "outputs/train.log"
         },
         "eval_logger": {
-            "type": "logger",
+            "func": "logger",
             "stage": "eval",
             "log_file": "outputs/evaluate.log"
         },
-        "checkpoint": {"type": "checkpoint", "stage": "train"}
+        "checkpoint": {"func": "checkpoint", "stage": "train"}
     }
-    items = merge_component_config(defaults, config or {})
+    for name, item in (config or {}).items():
+        default = items.get(name, {})
+        if "func" in item and item["func"] != default.get("func"):
+            default = {}
+        items[name] = merge_component_config(default, item)
+
     for name, item in items.items():
         if not item.get("enabled", True):
             continue
 
-        item, component, params = resolve_component(item, CALLBACKS)
-        callback_type = item["type"]
-        if callback_type == "checkpoint":
+        func, params = split_param(item, "func", name)
+        _, component, params = resolve_component({**params, "type": func}, CALLBACKS)
+        if func == "checkpoint":
             defaults = {"interval": 0, "save_best": False, "save_last": True}
             params = {**defaults, **params}
-        items[name] = {"type": callback_type, **params}
+        items[name] = {"func": func, **params}
 
         params.pop("enabled", None)
         stage = params.pop("stage", "train")
@@ -54,13 +59,13 @@ def build_callback_config(config, settings):
         if supported_stage is not None and stage != supported_stage:
             raise ValueError(f"{name} 回调仅支持 {supported_stage} 阶段")
 
-        if callback_type == "checkpoint":
+        if func == "checkpoint":
             actions = _checkpoint_actions(params, trigger)
         else:
             actions = callback_actions(component, stage, trigger)
 
         if actions:
-            settings["callbacks"][stage][name] = {"type": callback_type, **params}
+            settings["callbacks"][stage][name] = {"func": func, **params}
             monitor = settings["monitors"][stage].setdefault(name, {})
             monitor["callback"] = actions
 
@@ -124,8 +129,8 @@ def build_callbacks(config, directory = None):
     """
     callbacks = {}
     for name, item in config.items():
-        callback_type, params = split_param(item, "type")
-        component = CALLBACKS.get(callback_type)
+        func, params = split_param(item, "func")
+        component = CALLBACKS.get(func)
         if directory is not None:
             for key in ("log_file", "save_dir"):
                 if params.get(key) is not None:

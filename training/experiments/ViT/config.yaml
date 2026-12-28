@@ -111,10 +111,10 @@ callbacks:
   checkpoint:
     save_best: true
 
-# —————————————————————————————————————————— Grad-CAM 可视化 ————————————————————————————————————————
+# —————————————————————————————————————————— 可视化 ————————————————————————————————————————
 visualization:
   grad_cam:
-    renderer: classification_grad_cam
+    targets: [score]
     trigger:
       interval: *val_interval
     hook:
@@ -136,6 +136,17 @@ visualization:
       sample_indices: [0, 5, 10]
     params:
       columns: 5
+      caption: classification_caption
+
+  # 评测时复用分类输出，按概率展示前五项
+  bar_chart:
+    targets: [probabilities]
+    data:
+      mode: batch
+      index: 0
+      max_samples: 3
+    params:
+      top_k: 5
 
 # —————————————————————————————————————————— 评测配置 ————————————————————————————————————————
 metrics:

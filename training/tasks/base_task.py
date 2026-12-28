@@ -175,7 +175,7 @@ class BaseTask(nn.Module, ABC):
             losses = self.record_losses(self._compute_loss(predictions, batch))
 
         if manager.direct_gradients and manager.targets:
-            targets = self._hook_targets(batch, predictions, manager.targets, losses)
+            targets = manager.compute_targets(predictions, batch, losses, self._hook_targets)
             manager.collect_gradients(targets, retain_graph = self.training)
 
         if self.on_data is not None:

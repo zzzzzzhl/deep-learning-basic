@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from torch.utils._pytree import tree_map_only
 
-from core import RENDERERS, builder
+from core import builder
 from utils import move_to_device
 from .callbacks import CallbackManager, LossCallback
 from .callbacks.factory import callback_actions
@@ -387,11 +387,15 @@ class MonitoringManager:
             self._task_requires[name] = keys
 
         callback = self.callback_manager.get(name)
-        base = RENDERERS.get_metadata(callback.renderer)
         params = {}
-        for key in base.get("dataset_params", ()):
+        for key in action["dataset_params"]:
             if key not in callback.params:
                 params[key] = data_manager.get_context(key, source)
+        if "sources" in action:
+            params["sources"] = {}
+            for source_name in action["sources"]:
+                source = self.callback_manager.get(source_name)
+                params["sources"][source_name] = source.output_paths()
         self._drawing_params[name] = params
 
     def _render(self, name, action):

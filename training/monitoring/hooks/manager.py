@@ -2,7 +2,7 @@ from contextlib import ExitStack, contextmanager
 
 import torch
 
-from core import BaseManager, HOOKS, builder
+from core import BaseManager, HOOKS, HOOK_TARGETS, builder
 from .captures import get_capture_fields
 from .hooks import Hook, LayerHook, resolve_layers, select_layers
 
@@ -162,7 +162,10 @@ class HookManager(BaseManager):
                         for target in getattr(capture, "targets", None) or ["loss"]:
                             targets[target] = None
             self.targets = list(targets)
-            self.direct_gradients = direct_gradients or any(name != "loss" for name in targets)
+            # 只有原始训练损失能直接复用训练的反向传播
+            self.direct_gradients = direct_gradients or "loss" in HOOK_TARGETS or any(
+                name != "loss" for name in targets
+            )
             for hook in gradient_hooks:
                 hook.direct_gradients = self.direct_gradients
 
@@ -201,6 +204,24 @@ class HookManager(BaseManager):
                             continue
                     data.setdefault(name, {})[path + suffix] = value
         return data
+
+    def compute_targets(self, predictions, batch, losses, task_targets):
+        """
+            自定义目标接收本批次原始预测和数据，返回保留计算图的标量
+            其余目标沿用任务的得分和损失计算
+        """
+        targets = {}
+        remaining = []
+        for name in self.targets:
+            if name in HOOK_TARGETS:
+                func = HOOK_TARGETS.get(name)
+                targets[name] = func(predictions, batch)
+            else:
+                remaining.append(name)
+
+        if remaining:
+            targets.update(task_targets(batch, predictions, remaining, losses))
+        return targets
 
     def collect_gradients(self, targets, retain_graph = False):
         """

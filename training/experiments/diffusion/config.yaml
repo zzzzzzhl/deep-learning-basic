@@ -30,3 +30,19 @@ optimizer:
 trainer:
   epochs: 20
   val_interval: 1
+
+# —————————————————————————————————————————— 可视化 ————————————————————————————————————————
+visualization:
+  # 展示单次前向预测的噪声，将 [-3, 3] 映射为灰度图
+  image_grid:
+    targets: [sample, prediction]
+    trigger:
+      stage: train
+      event: on_batch_end
+      forward_mode: reuse
+    data:
+      data_source: val
+      sample_indices: [0, 5, 10]
+    params:
+      columns: 2
+      value_range: [-3, 3]

@@ -3,42 +3,49 @@ from pathlib import Path
 from core import Config, RENDERERS, builder
 from .callbacks.factory import LIFECYCLE_EVENTS, build_callback_config
 from .hooks.captures import DEFAULT_FIELDS, get_capture_fields
-from .renderer import Renderer
+from .renderer import Renderer, drawing_inputs
 
 
 """
 —————————————————————————————————————————— 监控配置 ——————————————————————————————————————————
 
     @param trigger 默认触发阶段、事件和间隔
-    @param func 钩子函数名或带 type 的参数字典，capture 默认采集 features
+    @param func 回调、钩子或绘图组件的注册名，省略时使用配置项名称
     @param fields 按字段名配置采集参数，例如 gradients 的 targets 指定求导目标
-    @param requires 绘图所需的运行数据，钩子采集项自动加入
+    @param targets 特征图指定逐层转换函数，Grad-CAM 指定求导目标，曲线指定数据组或单项损失名
+    @param requires 绘图组件声明的固定输入，按需补充数据处理函数与钩子依赖
     @param dataset_params 从数据集读取并补充到 params 的参数名
     @param data 样本来源 data_source 和选取范围
     @param hooks 指定挂载层和注册函数 func，默认在前向计算后执行
     @param phase 普通函数默认用于正常批次 batch，val 用于训练中验证，extra 用于额外推理
     @param capture 可视化项的采集时机，render 可单独设置绘图时机，省略时跟随采集
-    @param hook 绘图所需的网络层和函数，求导目标 targets 只在 gradients 下配置
+    @param hook 绘图所需的网络层和函数，梯度采集默认使用组件的求导目标
     @param forward_mode reuse 复用当前前向，extra 单独推理
     @param scope 采集记录的保留范围，temporary 在采集事件的回调结束后释放
     @param output 绘图保存目录
     @param params 传给绘图方法的参数，用户配置优先
-    @param history 为 True 时读取历史记录，省略时按样本采集
+    @param history 读取历史记录，无需采集样本
+    @param composite 按 params.items 引用同一阶段已生成的图片，无需额外推理
 """
 
-FEATURE_MAP = {
+SPATIAL_FEATURES = {
     "trigger": {"stage": "train", "event": None, "interval": 1},
     "requires": ("sample",),
     "hook": {
         "layers": "block",
         "func": "capture"
     },
+    "dataset_params": ("normalize",)
+}
+
+FEATURE_MAP = {
+    **SPATIAL_FEATURES,
+    "targets": ("features",),
     "output": {"save_dir": "outputs/features"}
 }
 
 ATTENTION_MAP = {
-    **FEATURE_MAP,
-    "dataset_params": ("normalize",),
+    **SPATIAL_FEATURES,
     "output": {"save_dir": "outputs/attention"}
 }
 
@@ -59,33 +66,58 @@ GRAD_CAM = {
     "output": {"save_dir": "outputs/grad_cam"}
 }
 
-CLASSIFICATION_GRAD_CAM = {
-    **GRAD_CAM,
-    "requires": ("sample", "target", "prediction"),
-    "dataset_params": ("normalize", "classes")
+BAR_CHART = {
+    "trigger": {"stage": "eval", "event": None, "interval": 1},
+    "targets": ("prediction",),
+    "dataset_params": ("classes",),
+    "output": {"save_dir": "outputs/bar_chart"}
 }
 
-DETECTION = {
+IMAGE_GRID = {
     "trigger": {"stage": "eval", "event": None, "interval": 1},
-    "requires": ("sample", "target", "prediction"),
-    "dataset_params": ("classes",),
+    "targets": ("prediction",),
+    "dataset_params": ("normalize",),
+    "output": {"save_dir": "outputs/image_grid"}
+}
+
+HEATMAP = {
+    "trigger": {"stage": "eval", "event": None, "interval": 1},
+    "targets": ("prediction",),
+    "output": {"save_dir": "outputs/heatmap"}
+}
+
+BOUNDING_BOX = {
+    "trigger": {"stage": "eval", "event": None, "interval": 1},
+    "requires": ("sample",),
+    "targets": ("target", "prediction"),
+    "dataset_params": ("classes", "normalize"),
     "output": {"save_dir": "outputs/predictions"}
 }
 
-LOSS_CURVE = {
+CURVE = {
     "history": True,
     "trigger": {"stage": "train", "event": "on_train_end", "interval": 1},
-    "requires": ("train_losses", "val_losses", "metrics", "learning_rates"),
+    "targets": ("losses", "metrics", "learning_rates"),
     "output": {"save_dir": "outputs/curves"}
 }
 
 
+LAYOUT = {
+    "composite": True,
+    "trigger": {"stage": "train", "event": "on_train_end", "interval": 1},
+    "output": {"save_dir": "outputs/layout"}
+}
+
+
+RENDERERS.register("layout", **LAYOUT)(Renderer.draw_layout)
+RENDERERS.register("bar_chart", **BAR_CHART)(Renderer.draw_bar_chart)
+RENDERERS.register("image_grid", **IMAGE_GRID)(Renderer.draw_image_grid)
+RENDERERS.register("heatmap", **HEATMAP)(Renderer.draw_heatmap)
+RENDERERS.register("bounding_box", **BOUNDING_BOX)(Renderer.draw_bounding_box)
+RENDERERS.register("curve", **CURVE)(Renderer.draw_curve)
 RENDERERS.register("feature_map", **FEATURE_MAP)(Renderer.draw_feature_map)
 RENDERERS.register("attention_map", **ATTENTION_MAP)(Renderer.draw_attention_map)
 RENDERERS.register("grad_cam", **GRAD_CAM)(Renderer.draw_grad_cam)
-RENDERERS.register("classification_grad_cam", **CLASSIFICATION_GRAD_CAM)(Renderer.draw_classification_grad_cam)
-RENDERERS.register("detection", **DETECTION)(Renderer.draw_detection)
-RENDERERS.register("loss_curve", **LOSS_CURVE)(Renderer.draw_curve)
 
 
 """
@@ -111,7 +143,7 @@ def build_monitoring_config(config):
             requests[name] = item
             continue
 
-        func = item["func"]
+        func = item.get("func", name)
         if get_capture_fields(func) is None:
             _add_function(name, item, func, settings)
             continue
@@ -119,6 +151,7 @@ def build_monitoring_config(config):
         event, request = builder.split_param(item, "event", "forward")
         if event != "forward":
             raise ValueError("capture 挂载在前向事件上，梯度采集请在 fields 中指定 gradients")
+        request["func"] = func
         requests[name] = request
 
     config["callbacks"] = build_callback_config(config.get("callbacks"), settings)
@@ -157,18 +190,17 @@ def _add_visualization(visualization, requests, settings):
         绘图按需生成采集函数，也可以通过 data.hook 引用已有的采集配置
     """
     referenced = set()
+    layouts = []
     for name, item in visualization.items():
         if not item.get("enabled", True):
             continue
 
-        base = RENDERERS.get_metadata(item["renderer"])
+        base = RENDERERS.get_metadata(item["func"])
+        if base.get("composite"):
+            layouts.append((name, base, item))
+            continue
         if base.get("history"):
-            trigger = Config.merge_config(base["trigger"], item.get("trigger", {}))
-            stage = trigger.pop("stage")
-            stage = item.get("stage", stage)
-            render = Config.merge_config(trigger, item.get("render", {}))
-            if render["interval"] > 0:
-                _add_drawing(settings, stage, name, base, item, render)
+            _add_summary(settings, name, base, item)
             continue
 
         key = item.get("data", {}).get("hook")
@@ -185,6 +217,21 @@ def _add_visualization(visualization, requests, settings):
     for name, request in requests.items():
         if name not in referenced and request.get("enabled", True):
             _add_sample_monitor(name, request, {}, {}, settings)
+
+    # 组合图最后执行，配置中的书写顺序不影响原图生成
+    for name, base, item in layouts:
+        _add_summary(settings, name, base, item)
+
+
+def _add_summary(settings, name, base, item):
+    trigger = Config.merge_config(base["trigger"], item.get("trigger", {}))
+    stage = trigger.pop("stage")
+    stage = item.get("stage", stage)
+    if stage == "eval" and "event" not in item.get("trigger", {}):
+        trigger["event"] = "on_test_end"
+    render = Config.merge_config(trigger, item.get("render", {}))
+    if render["interval"] > 0:
+        _add_drawing(settings, stage, name, base, item, render)
 
 
 def _hook_stage(item):
@@ -224,10 +271,29 @@ def _visualization_config(config):
     if config == {}:
         return {}
 
-    defaults = {
-        "loss_curve": {"renderer": "loss_curve"}
-    }
-    return Config.merge_config(defaults, config or {})
+    visualization = {}
+    for name, item in (config or {}).items():
+        visualization[name] = {"func": name, **item}
+
+    for item in visualization.values():
+        if item["func"] == "curve":
+            return visualization
+    return {"curve": {"func": "curve"}, **visualization}
+
+
+def _layout_sources(params, callbacks):
+    items = params.get("items")
+    if not items:
+        raise ValueError("组合绘图需要配置 params.items")
+    sources = []
+    for item in items:
+        name = item.partition(".")[0]
+        renderer = callbacks.get(name, {}).get("renderer")
+        if not renderer or RENDERERS.get_metadata(renderer).get("composite"):
+            raise ValueError(f"当前阶段找不到绘图项：{name}")
+        if name not in sources:
+            sources.append(name)
+    return sources
 
 
 def _add_drawing(settings, stage, name, base, item, render, data_source = None):
@@ -238,26 +304,29 @@ def _add_drawing(settings, stage, name, base, item, render, data_source = None):
     if name in callbacks:
         raise ValueError(f"同一阶段的回调重名：{name}")
 
-    requires = list(item.get("requires", base["requires"]))
+    params = Config.merge_config(base.get("params", {}), item.get("params", {}))
+    requires, dataset_params = drawing_inputs(base, item, params)
     fields = get_capture_fields(base.get("hook", {}).get("func"))
-    for field in fields or {}:
-        if field not in requires:
-            requires.append(field)
-
+    requires.extend(fields or {})
     output = Config.merge_config(base["output"], item.get("output", {}))
+    if base.get("composite"):
+        render["sources"] = _layout_sources(params, callbacks)
+        if "save_dir" not in item.get("output", {}):
+            output["save_dir"] = str(Path(output["save_dir"]).with_name(name))
     if data_source == "val" and "save_dir" not in item.get("output", {}):
         output["save_dir"] = str(Path(output["save_dir"]) / "val")
 
     callbacks[name] = {
-        "type": "visualization",
-        "renderer": item["renderer"],
-        "params": Config.merge_config(base.get("params", {}), item.get("params", {})),
+        "func": "visualization",
+        "renderer": item["func"],
+        "params": params,
         "save_dir": output["save_dir"]
     }
     if render["event"] in LIFECYCLE_EVENTS[stage]:
         render["interval"] = 1
     render["func"] = "render"
-    render["requires"] = tuple(requires)
+    render["requires"] = tuple(dict.fromkeys(requires))
+    render["dataset_params"] = tuple(dict.fromkeys(dataset_params))
     monitor = settings["monitors"][stage].setdefault(name, {})
     monitor["callback"] = [render]
 
@@ -283,6 +352,11 @@ def _add_sample_monitor(name, request, base, item, settings):
         params = get_capture_fields(hook.get("func"))
         if params:
             fields = Config.merge_config(fields, params)
+
+    if "gradients" in fields and "targets" in item and "targets" not in base:
+        fields["gradients"] = {**fields["gradients"], "targets": item["targets"]}
+    if item.get("params", {}).get("extra_images"):
+        fields.setdefault("inputs", {})
 
     stage, capture, render = _sample_timing(config, item)
     if capture["interval"] <= 0 or not (fields or render):

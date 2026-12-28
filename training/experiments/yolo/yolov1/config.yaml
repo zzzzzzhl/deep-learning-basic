@@ -125,7 +125,6 @@ evaluator:
 visualization:
   # 曲线沿用默认配置，训练结束后绘制一次
   feature_map:
-    renderer: feature_map
     # 缓存预处理后的训练样本，每 5 轮用当前权重绘制一次
     trigger:
       interval: 5
@@ -134,7 +133,7 @@ visualization:
 
   train_detection:
     # 与特征图共享第 0 张图片和同一次前向计算
-    renderer: detection
+    func: bounding_box
     trigger:
       stage: train
       event: on_epoch_end
@@ -144,7 +143,7 @@ visualization:
 
   # 划分完成后缓存验证集第 0 张图片，特征图和检测图共用一次推理
   val_feature_map:
-    renderer: feature_map
+    func: feature_map
     trigger:
       stage: train
       interval: 5
@@ -154,7 +153,7 @@ visualization:
       index: 0
 
   val_detection:
-    renderer: detection
+    func: bounding_box
     trigger:
       stage: train
       interval: 5
@@ -163,8 +162,7 @@ visualization:
       fixed: true
       index: 0
 
-  detection:
-    renderer: detection
+  bounding_box:
     trigger:
       stage: eval
       event: on_batch_end
