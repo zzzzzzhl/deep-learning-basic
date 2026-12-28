@@ -37,10 +37,18 @@ class Renderer:
 
     @staticmethod
     def draw_grad_cam(sample, features, gradients, save_dir, index, normalize = None,
-                      columns = 4, caption = "Input"):
+                      columns = 4, caption = "Input", inputs = None, extra_images = None):
+        """
+            @param inputs 按层名保存的当前样本的输入张量
+            @param extra_images 附加图片的标题与层名的对应关系
+        """
+        images = {}
+        for title, layer in (extra_images or {}).items():
+            images[title] = inputs[layer]
+
         save_path = Path(save_dir) / f"image_{index}"
         plot_grad_cam(sample, features, gradients, save_path, normalize = normalize,
-                      columns = columns, caption = caption)
+                      columns = columns, caption = caption, extra_images = images)
 
     @staticmethod
     def draw_classification_grad_cam(sample, features, gradients, target, prediction,

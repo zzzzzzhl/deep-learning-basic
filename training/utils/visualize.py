@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib import patheffects
@@ -11,16 +12,20 @@ from torchvision.utils import save_image, draw_bounding_boxes
 —————————————————————————————————————————— 训练与验证曲线 ——————————————————————————————————————————
 """
 
-_CURVE_STYLE = {
+_FONT_STYLE = {
     "font.family": "sans-serif",
     "font.sans-serif": ["Avenir Next", "Inter", "Segoe UI", "Lato", *plt.rcParams["font.sans-serif"]],
-    "axes.titlesize": 15,
     "axes.titleweight": "semibold",
     "axes.titlecolor": "#192B46",
+    "axes.labelcolor": "#475569"
+}
+
+_CURVE_STYLE = {
+    **_FONT_STYLE,
+    "axes.titlesize": 15,
     "axes.titlepad": 14,
     "axes.labelsize": 11,
     "axes.labelweight": "medium",
-    "axes.labelcolor": "#475569",
     "axes.labelpad": 8,
     "xtick.labelsize": 10,
     "ytick.labelsize": 10,
@@ -96,6 +101,71 @@ def plot_curve_grid(rows, save_path, xlabel = "Epoch"):
 
 
 """
+—————————————————————————————————————————— 图片网格 ——————————————————————————————————————————
+"""
+
+@plt.rc_context(_FONT_STYLE)
+def plot_image_grid(images, save_path, columns = 4, *, title = None, references = None,
+                    colorbar = None, padding = 0, normalize = False):
+    """
+        @param images 标题与图片的对应关系，也可用接收坐标轴的绘图函数替代单张图片
+        @param columns 每行图片数量，超出后自动换行
+        @param references 左侧的对比图片，按列排列，不占用每行的图片数量
+        @param colorbar 最左侧色条的颜色映射和标题
+
+        单张图片为 [C, H, W] 或 [H, W]，显示范围为 [0, 1]
+        传入 [N, C, H, W] 张量时直接拼接原尺寸图片，padding 和 normalize 控制间距和逐图归一化
+    """
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents = True, exist_ok = True)
+
+    # 无标题的批量图片直接拼接，避免为每个特征通道创建子图
+    if torch.is_tensor(images):
+        save_image(
+            images, save_path, nrow = columns, padding = padding,
+            normalize = normalize, scale_each = True
+        )
+        return
+
+    if not images:
+        return
+
+    columns = min(columns, len(images))
+    rows = math.ceil(len(images) / columns)
+    widths = [1] * columns
+    if references:
+        reference_rows = min(rows, len(references))
+        reference_columns = math.ceil(len(references) / reference_rows)
+        widths.insert(0, reference_columns)
+    if colorbar:
+        widths.insert(0, 0.045)
+
+    offset = len(widths) - columns
+    size = (3.2 * sum(widths) + (0.8 if colorbar else 0), 3.7 * rows + (0.7 if title else 0))
+    figure = plt.figure(figsize = size, constrained_layout = True)
+    grid = figure.add_gridspec(rows, len(widths), width_ratios = widths)
+
+    try:
+        if title:
+            figure.suptitle(title, fontsize = 17, fontweight = "semibold", color = "#192B46")
+        if colorbar:
+            _draw_colorbar(figure, grid[:, 0], *colorbar)
+        if references:
+            reference_grid = grid[:, offset - 1].subgridspec(reference_rows, reference_columns)
+            for index, (name, image) in enumerate(references.items()):
+                column, row = divmod(index, reference_rows)
+                _draw_image(figure.add_subplot(reference_grid[row, column]), name, image)
+
+        for index, (name, image) in enumerate(images.items()):
+            row, column = divmod(index, columns)
+            _draw_image(figure.add_subplot(grid[row, offset + column]), name, image)
+
+        figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
+    finally:
+        plt.close(figure)
+
+
+"""
 —————————————————————————————————————————— 逐层特征图 ——————————————————————————————————————————
 """
 
@@ -104,8 +174,7 @@ def plot_feature_maps(image, features, save_path, max_channels = None):
         保存一张输入图和对应的各层特征图，features 按层名称组织
     """
     directory = Path(save_path)
-    directory.mkdir(parents = True, exist_ok = True)
-    save_image(image, directory / "original.png")
+    plot_image_grid(image.unsqueeze(0), directory / "original.png")
     for index, (name, output) in enumerate(features.items()):
         plot_feature_map(output, directory / f"layer_{index:02d}_{name}.png", max_channels)
 
@@ -119,23 +188,9 @@ def plot_feature_map(features, save_path, max_channels = None):
     if features is None or features.ndim != 3:
         return
 
-    features = features[:max_channels]
-
-    channels = features.size(0)
-    features = features.unsqueeze(1)
-
-    columns = math.ceil(math.sqrt(channels))
-
-    save_path = Path(save_path)
-    save_path.parent.mkdir(parents = True, exist_ok = True)
-
-    save_image(
-        features,
-        save_path,
-        nrow = columns,
-        normalize = True,
-        scale_each = True
-    )
+    features = features[:max_channels].unsqueeze(1)
+    columns = math.ceil(math.sqrt(features.size(0)))
+    plot_image_grid(features, save_path, columns, padding = 2, normalize = True)
 
 
 """
@@ -148,100 +203,58 @@ def plot_attention_maps(image, features, save_path, normalize = None):
         features：按层名保存的单张图片注意力权重 [注意力头数, Token 数, Token 数]
         normalize：预处理使用的 mean 和 std，用于还原图片颜色
     """
-    directory = Path(save_path)
-    directory.mkdir(parents = True, exist_ok = True)
-
-    image = _original_image(image, normalize).permute(1, 2, 0).numpy()
-
+    image = _original_image(image, normalize)
     for name, attention in features.items():
         weights = _cls_attention(attention)
-        figure, axes = plt.subplots(1, 3, figsize = (12, 4), constrained_layout = True)
-        try:
-            axes[0].imshow(image)
-            axes[0].set_title("Input")
-
-            heatmap = axes[1].imshow(weights, cmap = "hot", vmin = 0, interpolation = "nearest")
-            axes[1].set_title("CLS attention · head average")
-            figure.colorbar(heatmap, ax = axes[1], shrink = 0.8)
-
-            # 叠加图与热力图共用颜色刻度，将每个权重对齐到对应的图像块
-            original = axes[2].imshow(image)
-            axes[2].imshow(
-                weights, cmap = heatmap.cmap, norm = heatmap.norm,
-                extent = original.get_extent(), interpolation = "nearest", alpha = 0.45
-            )
-            axes[2].set_title("Overlay")
-            for axis in axes:
-                axis.set_axis_off()
-            figure.savefig(directory / f"{name}.png", dpi = 150)
-        finally:
-            plt.close(figure)
+        scale = plt.cm.ScalarMappable(norm = plt.Normalize(0, weights.max()), cmap = "hot")
+        heatmap = partial(_draw_heatmap, heat = weights, scale = scale)
+        images = {
+            "Input": image,
+            "CLS attention · head average": heatmap,
+            "Overlay": partial(heatmap, background = image, alpha = 0.45)
+        }
+        plot_image_grid(images, Path(save_path) / f"{name}.png", colorbar = (scale, "Attention weight"))
 
 
 """
 —————————————————————————————————————————— Grad-CAM 热力图 ——————————————————————————————————————————
 """
 
-def plot_grad_cam(image, features, gradients, save_path, normalize = None, columns = 4, caption = "Input"):
+def plot_grad_cam(image, features, gradients, save_path, normalize = None,
+                  columns = 4, caption = "Input", extra_images = None):
     """
         每个求导目标保存一张对比图，左侧为原图，右侧按层排列热力图
         columns：每行展示的网络层数
         caption：原图上方的说明
+        extra_images：附加图片的标题与图片张量
     """
     from .ops import grad_cam
 
-    directory = Path(save_path)
-    directory.mkdir(parents = True, exist_ok = True)
     image = _original_image(image, normalize)
+    references = {caption: image}
+    for title, value in (extra_images or {}).items():
+        references[title] = _original_image(value, normalize)
 
+    # 各层独立归一化，热力图始终叠加在原图上
+    scale = plt.cm.ScalarMappable(norm = plt.Normalize(0, 1), cmap = "turbo")
     maps = {}
     for layer, targets in gradients.items():
         feature = _spatial_map(features[layer])
         for name, gradient in targets.items():
             gradient = _spatial_map(gradient)
             heat = grad_cam(feature.unsqueeze(0), gradient.unsqueeze(0))[0]
-            maps.setdefault(name, {})[layer] = heat
+            heat = heat / heat.max().clamp_min(torch.finfo(heat.dtype).tiny)
+            maps.setdefault(name, {})[layer] = partial(
+                _draw_heatmap, heat = heat.detach().cpu().numpy(), scale = scale,
+                background = image, interpolation = "bilinear", alpha = 0.52
+            )
 
     for name, layers in maps.items():
-        _draw_grad_cam_grid(image, layers, name, directory / f"{name}.png", columns, caption)
-
-
-def _draw_grad_cam_grid(image, layers, target, save_path, columns, caption):
-    """
-        各层单独归一化，按原图尺寸叠加，颜色表示该层内的相对强度
-    """
-    image = image.permute(1, 2, 0).numpy()
-    columns = min(columns, len(layers))
-    rows = math.ceil(len(layers) / columns)
-    size = (3.2 * (columns + 1), 3.5 * rows + 0.6)
-    figure = plt.figure(figsize = size, constrained_layout = True)
-    grid = figure.add_gridspec(rows, columns + 1)
-
-    try:
-        original = figure.add_subplot(grid[:, 0])
-        original.imshow(image)
-        original.set_title(caption, fontweight = "bold")
-        original.set_axis_off()
-
-        for index, (layer, heat) in enumerate(layers.items()):
-            row, column = divmod(index, columns)
-            axis = figure.add_subplot(grid[row, column + 1])
-            background = axis.imshow(image)
-            heat = heat / heat.max().clamp_min(torch.finfo(heat.dtype).tiny)
-            overlay = axis.imshow(
-                heat.numpy(), cmap = "turbo", vmin = 0, vmax = 1,
-                extent = background.get_extent(), interpolation = "bilinear", alpha = 0.52
-            )
-            axis.set_title(layer, fontsize = 11)
-            axis.set_axis_off()
-
-        figure.suptitle(f"Grad-CAM · {target}", fontsize = 16, fontweight = "bold")
-        legend = original.inset_axes([0.05, -0.09, 0.9, 0.05])
-        bar = figure.colorbar(overlay, cax = legend, orientation = "horizontal", ticks = [0, 0.5, 1])
-        bar.set_label("Relative intensity per layer")
-        figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
-    finally:
-        plt.close(figure)
+        plot_image_grid(
+            layers, Path(save_path) / f"{name}.png", columns,
+            title = f"Grad-CAM  ·  {name}", references = references,
+            colorbar = (scale, "Relative intensity per layer")
+        )
 
 
 def _spatial_map(value):
@@ -308,19 +321,57 @@ def plot_detection(image, target, prediction, classes, save_path):
         image, pred_boxes, pred_labels, color = "red"
     )
 
-    # 左右拼接
-    result = torch.cat([target_image, pred_image], dim = 2)
-
-    # 保存图片
-    save_path = Path(save_path)
-    save_path.parent.mkdir(parents = True, exist_ok = True)
-
-    save_image(result, save_path)
+    images = torch.stack([target_image, pred_image])
+    plot_image_grid(images, save_path, columns = 2)
 
 
 """
 —————————————————————————————————————————— 内部绘图函数 ——————————————————————————————————————————
 """
+
+def _draw_image(axis, title, image):
+    """
+        普通图片直接显示，叠加图由传入的函数绘制
+    """
+    if callable(image):
+        image(axis)
+    else:
+        _draw_tensor(axis, image)
+
+    axis.set_title(title, fontsize = 11, pad = 10)
+    axis.set_axis_off()
+
+
+def _draw_tensor(axis, image):
+    image = image.detach().cpu().float()
+    if image.ndim == 3:
+        image = image.permute(1, 2, 0)
+    return axis.imshow(image.numpy(), cmap = "gray", vmin = 0, vmax = 1)
+
+
+def _draw_heatmap(axis, *, heat, scale, background = None, alpha = 1, interpolation = "nearest"):
+    """
+        将热力图对齐到底图的像素范围，单独展示时使用相同的颜色刻度
+    """
+    extent = None
+    if background is not None:
+        extent = _draw_tensor(axis, background).get_extent()
+
+    axis.imshow(
+        heat, cmap = scale.cmap, norm = scale.norm,
+        extent = extent, interpolation = interpolation, alpha = alpha
+    )
+
+
+def _draw_colorbar(figure, cell, scale, label):
+    legend = figure.add_subplot(cell)
+    bar = figure.colorbar(scale, cax = legend, orientation = "vertical")
+    legend.yaxis.tick_left()
+    legend.yaxis.set_label_position("left")
+    legend.tick_params(colors = "#64748B", length = 0, pad = 5)
+    bar.set_label(label, fontsize = 10, labelpad = 6)
+    bar.outline.set_visible(False)
+
 
 def _cls_attention(attention):
     """
