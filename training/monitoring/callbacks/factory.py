@@ -1,3 +1,5 @@
+from functools import partial
+from inspect import isfunction
 from pathlib import Path
 
 from core import CALLBACKS
@@ -80,10 +82,16 @@ def callback_actions(component, stage, trigger):
     if interval <= 0:
         return []
 
-    # 指定触发事件时，仍保留回调自身的初始化和清理方法
     event = trigger.get("event")
-    actions = []
     lifecycle = LIFECYCLE_EVENTS[stage]
+    if isfunction(component):
+        event = event or ("on_epoch_end" if stage == "train" else "on_test_end")
+        if event in lifecycle:
+            interval = 1
+        return [{"event": event, "func": "__call__", "interval": interval}]
+
+    # 类回调指定触发事件时，仍保留自身的初始化和清理方法
+    actions = []
     for method in lifecycle:
         if method != event and hasattr(component, method):
             actions.append({"event": method, "func": method, "interval": 1})
@@ -125,7 +133,7 @@ def _checkpoint_actions(params, trigger):
 
 def build_callbacks(config, directory = None):
     """
-        只实例化当前阶段的回调，输出路径相对于实验目录
+        类回调创建实例，函数回调只绑定配置参数，在对应事件触发时执行
     """
     callbacks = {}
     for name, item in config.items():
@@ -135,5 +143,8 @@ def build_callbacks(config, directory = None):
             for key in ("log_file", "save_dir"):
                 if params.get(key) is not None:
                     params[key] = str(Path(directory) / params[key])
-        callbacks[name] = component(**params)
+        if isfunction(component):
+            callbacks[name] = partial(component, **params)
+        else:
+            callbacks[name] = component(**params)
     return callbacks

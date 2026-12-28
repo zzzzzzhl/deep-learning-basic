@@ -9,6 +9,7 @@ from .tracker import ClassificationTracker
 class ClassificationTask(SupervisedTask):
     """复用监督学习训练流程，独立评估时按配置统计分类指标。"""
 
+    hook_targets = {"score": "classification_score"}
     default_config = {
         "metrics": [{"type": "Accuracy"}]
     }
@@ -67,12 +68,6 @@ class ClassificationTask(SupervisedTask):
             model, criterion, encoder = encoder, metrics = metrics, val_criterion = val_criterion
         )
         self.metric_tracker = ClassificationTracker(self.metrics)
-
-    def get_target_score(self, predictions):
-        """
-            每个样本取最高类别得分，求和后作为本批次的求导目标
-        """
-        return predictions.amax(dim = -1).sum()
 
     def reset_metrics(self):
         self.metric_tracker.reset()

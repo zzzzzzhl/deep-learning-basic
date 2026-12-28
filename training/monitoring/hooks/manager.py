@@ -5,6 +5,7 @@ import torch
 from core import BaseManager, HOOKS, HOOK_TARGETS, builder
 from .captures import get_capture_fields
 from .hooks import Hook, LayerHook, resolve_layers, select_layers
+from .targets import resolve_target
 
 
 """
@@ -205,22 +206,22 @@ class HookManager(BaseManager):
                     data.setdefault(name, {})[path + suffix] = value
         return data
 
-    def compute_targets(self, predictions, batch, losses, task_targets):
-        """
-            自定义目标接收本批次原始预测和数据，返回保留计算图的标量
-            其余目标沿用任务的得分和损失计算
-        """
+    def compute_targets(self, task, predictions, batch, losses = None):
+        """只计算当前钩子需要的目标，多个损失分项共用一次计算结果。"""
         targets = {}
-        remaining = []
-        for name in self.targets:
-            if name in HOOK_TARGETS:
-                func = HOOK_TARGETS.get(name)
-                targets[name] = func(predictions, batch)
-            else:
-                remaining.append(name)
+        if losses is not None:
+            losses = task.loss_dict(losses)
 
-        if remaining:
-            targets.update(task_targets(batch, predictions, remaining, losses))
+        for name in self.targets:
+            func = resolve_target(name, task)
+            if func is not None:
+                targets[name] = func(predictions, batch)
+                continue
+
+            if losses is None:
+                losses = task.batch_losses(predictions, batch)
+            targets[name] = losses[name]
+
         return targets
 
     def collect_gradients(self, targets, retain_graph = False):

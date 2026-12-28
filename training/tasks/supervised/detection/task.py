@@ -13,6 +13,7 @@ class DetectionTask(SupervisedTask):
         通用目标检测任务
     """
 
+    hook_targets = {"score": "detection_score"}
     default_config = {
         "postprocess": {
             "threshold": 0.5,
@@ -45,13 +46,6 @@ class DetectionTask(SupervisedTask):
         self._collect_batch(predictions, targets, images.shape[-2:])
 
         return loss
-
-    def get_target_score(self, predictions):
-        """
-            每张图取过滤和非极大值抑制前的最高检测得分
-        """
-        _, scores = self.decode(predictions)
-        return scores.flatten(1).amax(dim = 1).sum()
 
     def on_test_start(self):
         """

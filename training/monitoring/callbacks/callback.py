@@ -1,11 +1,10 @@
 from pathlib import Path
 from time import perf_counter
 
-import torch
-
 from core import BaseManager, CALLBACKS
 from ..renderer import Renderer
 from .factory import build_callbacks
+from .functions import format_epoch, save_checkpoint
 from .logger import get_logger, log_run_config
 
 
@@ -142,18 +141,7 @@ class LoggerCallback(Callback):
         log_run_config(self.logger, trainer.config, trainer.device)
 
     def on_epoch_end(self, trainer):
-        monitor = trainer.monitor
-        train = monitor.get_data("train_losses", "epoch")
-        val = monitor.get_data("val_losses", "epoch")
-        message = f"Epoch {trainer.epoch}"
-        if train:
-            message += f" Train Loss: {train['loss']:.4f}"
-        if val:
-            message += f" Val Loss: {val['loss']:.4f}"
-        for name, value in monitor.get_data("metrics", "epoch", {}).items():
-            message += f" {name}: {value:.4f}"
-
-        self.logger.info(message)
+        self.logger.info(format_epoch(trainer))
 
     def on_train_end(self, trainer):
         elapsed = int(perf_counter() - self.start_time)
@@ -199,24 +187,7 @@ class SaveCheckpointCallback(Callback):
         self.save(trainer, "last.pt")
 
     def save(self, trainer, filename):
-        self.save_dir.mkdir(parents=True, exist_ok=True)
-        checkpoint = {
-            "epoch": trainer.epoch,
-            "best_val_loss": trainer.best_val_loss,
-            "task": trainer.task.state_dict(),
-            "optimizer": trainer.optimizer.state_dict(),
-            "scheduler": (
-                trainer.scheduler.state_dict()
-                if trainer.scheduler is not None else None
-            )
-        }
-
-        # 只保存归一化参数，独立评测时无需再次读取训练集
-        data = (trainer.config or {}).get("data", {})
-        if data.get("normalize") is not None:
-            checkpoint["normalize"] = data["normalize"]
-
-        torch.save(checkpoint, self.save_dir / filename)
+        save_checkpoint(trainer, self.save_dir / filename)
 
 
 """

@@ -81,18 +81,3 @@ class SupervisedTask(BaseTask):
         if not self.training and self.val_criterion is not None:
             return self.val_criterion(predictions, targets)
         return self.criterion(predictions, targets)
-
-    def _hook_targets(self, batch, predictions, names, losses):
-        """
-            只分析预测得分时跳过损失计算，多个子损失共用一次计算结果
-        """
-        loss_names = [name for name in names if name != "score"]
-        results = {}
-        if loss_names:
-            results = super()._hook_targets(batch, predictions, loss_names, losses)
-        if "score" in names:
-            results["score"] = self.get_target_score(predictions)
-        return results
-
-    def get_target_score(self, predictions):
-        raise NotImplementedError("当前任务未定义预测得分")

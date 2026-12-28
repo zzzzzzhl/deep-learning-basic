@@ -18,6 +18,7 @@ class BaseTask(nn.Module, ABC):
     """
 
     default_config = {}
+    hook_targets = {}
 
     def __init__(self):
         super().__init__()
@@ -172,10 +173,10 @@ class BaseTask(nn.Module, ABC):
         """
         manager = self.hook_manager
         if losses is None and self.sample_positions.get("losses"):
-            losses = self.record_losses(self._compute_loss(predictions, batch))
+            losses = self.batch_losses(predictions, batch)
 
         if manager.direct_gradients and manager.targets:
-            targets = manager.compute_targets(predictions, batch, losses, self._hook_targets)
+            targets = manager.compute_targets(self, predictions, batch, losses)
             manager.collect_gradients(targets, retain_graph = self.training)
 
         if self.on_data is not None:
@@ -205,19 +206,9 @@ class BaseTask(nn.Module, ABC):
             self.on_data(losses = losses)
         return losses
 
-    def _hook_targets(self, batch, predictions, names, losses):
-        """
-            具体任务根据本次预测结果提供需要求导的标量
-        """
-        if losses is None:
-            losses = self.record_losses(self._compute_loss(predictions, batch))
-        else:
-            losses = self.loss_dict(losses)
-
-        targets = {}
-        for name in names:
-            targets[name] = losses[name]
-        return targets
+    def batch_losses(self, predictions, batch):
+        """额外前向没有现成损失时，按需计算并记录本批次的各项损失。"""
+        return self.record_losses(self._compute_loss(predictions, batch))
 
     def select_predictions(self, predictions, positions):
         """

@@ -1,10 +1,10 @@
 from functools import partial
 
-import torch
-from torch.utils._pytree import keystr, tree_flatten_with_path, tree_leaves, tree_map
+from torch.utils._pytree import tree_leaves, tree_map
 
 from core import HOOKS
 from .captures import DEFAULT_FIELDS, build_captures
+from .functions import iter_tensors
 
 
 """
@@ -138,16 +138,6 @@ class HookGroup:
 —————————————————————————————————————————— 单层数据采集 ——————————————————————————————————————————
 """
 
-def _tensors(value):
-    """
-        展开嵌套输出，保留每个张量的路径，单个张量的路径为空
-    """
-    leaves, _ = tree_flatten_with_path(value)
-    for path, tensor in leaves:
-        if torch.is_tensor(tensor):
-            yield keystr(path), tensor
-
-
 @HOOKS.register("capture")
 class LayerHook(Hook):
     """
@@ -226,14 +216,14 @@ class LayerHook(Hook):
             if name not in self.active:
                 continue
             value = capture(module, inputs, output)
-            for path, tensor in _tensors(value):
+            for path, tensor in iter_tensors(value):
                 self._data.setdefault(path, {})[name] = self._select(tensor)
 
         if not self.needs_gradients:
             return
 
         # 训练时监听反向传播，固定样本分析时由管理器统一求导
-        for path, tensor in _tensors(output):
+        for path, tensor in iter_tensors(output):
             if not tensor.requires_grad:
                 continue
             if self.direct_gradients:
