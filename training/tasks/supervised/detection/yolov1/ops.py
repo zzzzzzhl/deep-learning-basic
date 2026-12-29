@@ -1,7 +1,30 @@
 import torch
 
-from utils.ops import grid_to_image, xywh_to_xyxy
+from utils.ops import normalize_boxes, xy_grid, xywh_to_xyxy, xyxy_to_xywh
 
+
+"""
+—————————————————————————————————————————— YOLOv1 网格坐标转换 ——————————————————————————————————————————
+"""
+
+def grid_to_image(boxes):
+    """
+        将网格内的相对中心点转换为整张图片的归一化坐标，宽高保持不变
+
+        @param boxes 形状为 [N, S, S, B, 4]，最后一维为中心点和宽高
+    """
+    S = boxes.size(1)
+    grid = xy_grid(S, S, device = boxes.device)
+    grid = grid.reshape(1, S, S, 1, 2)
+
+    xy = (boxes[..., :2] + grid) / S
+    wh = boxes[..., 2:]
+    return torch.cat([xy, wh], dim = -1)
+
+
+"""
+—————————————————————————————————————————— YOLOv1 标签编码与预测解码 ——————————————————————————————————————————
+"""
 
 def encode_targets(targets, image_size, grid_size, num_classes):
     """将一个批次的原始检测标签编码为 YOLOv1 网格标签。"""
@@ -10,25 +33,19 @@ def encode_targets(targets, image_size, grid_size, num_classes):
     S = grid_size
     C = num_classes
 
-    height, width = image_size
     device = targets[0]["boxes"].device
 
     encoded = torch.zeros((N, S, S, C + 5), device = device)
 
     # 遍历每张图片
     for i, target in enumerate(targets):
-        boxes = target["boxes"]
-        labels = target["labels"]
+        # 计算归一化中心点和宽高
+        boxes = xyxy_to_xywh(target["boxes"])
+        boxes = normalize_boxes(boxes, image_size)
 
         # 遍历每个真实框
-        for box, label in zip(boxes, labels):
-            xmin, ymin, xmax, ymax = box
-
-            # 计算归一化中心点和宽高
-            x = (xmin + xmax) / 2 / width
-            y = (ymin + ymax) / 2 / height
-            w = (xmax - xmin) / width
-            h = (ymax - ymin) / height
+        for box, label in zip(boxes, target["labels"]):
+            x, y, w, h = box
 
             # 计算目标所属网格
             col = int(x * S)

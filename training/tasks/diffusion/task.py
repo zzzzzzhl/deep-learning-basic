@@ -1,6 +1,6 @@
 import torch
 
-from core import TASKS
+from core import SAMPLE_TRANSFORMS, TASKS
 from ..supervised import SupervisedTask
 from .noise_scheduler import NoiseScheduler
 
@@ -57,9 +57,22 @@ class DiffusionTask(SupervisedTask):
         batch = self._prepare_batch(batch)
         return super()._shared_step(batch)
 
-    def hook_step(self, batch):
-        batch = self._prepare_batch(batch)
-        super().hook_step(batch)
+    def on_test_start(self):
+        from engine.trackers import LossTracker
+
+        self.test_losses = LossTracker()
+
+    def test_step(self, batch):
+        """沿用验证阶段的加噪和预测流程，按样本数累计噪声预测损失。"""
+        loss = self.validation_step(batch)
+        self.test_losses.update(self.loss_dict(loss), self.get_batch_size(batch))
+
+    def on_test_end(self):
+        return self.test_losses.compute()
+
+    def prepare_hook_batch(self, batch):
+        """未指定可视化变换时，沿用训练时的随机时间步和噪声。"""
+        return self._prepare_batch(batch)
 
     @torch.no_grad()
     def sample(self, shape):
@@ -83,3 +96,33 @@ class DiffusionTask(SupervisedTask):
                 x = self.noise_scheduler.step(x, pred_noise, t)
 
         return x
+
+
+"""
+—————————————————————————————————————————— 扩散样本变换 ——————————————————————————————————————————
+"""
+
+@SAMPLE_TRANSFORMS.register("diffusion_inputs")
+def diffusion_inputs(task, batch, timesteps, noise_seeds):
+    """
+        每个种子生成一份标准高斯噪声，依次用不同时间步对原图加噪
+
+        @param timesteps 可视化时间步，使用噪声调度器的下标
+        @param noise_seeds 固定噪声种子，样本顺序和批次大小不影响噪声
+    """
+    images, _ = task.unpack_batch(batch)
+    scheduler = task.noise_scheduler
+    if not timesteps or not noise_seeds:
+        raise ValueError("timesteps 和 noise_seeds 不能为空")
+    if min(timesteps) < 0 or max(timesteps) >= scheduler.timesteps:
+        raise ValueError(f"时间步应在 0 到 {scheduler.timesteps - 1} 之间")
+
+    for seed in noise_seeds:
+        generator = torch.Generator(device = "cpu").manual_seed(seed)
+        noise = torch.randn(images.shape[1:], generator = generator, device = "cpu")
+        noise = noise.to(images).expand_as(images)
+
+        for step in timesteps:
+            t = torch.full((len(images),), step, device = images.device, dtype = torch.long)
+            x_t = scheduler.add_noise(images, noise, t)
+            yield {"t": step, "seed": seed}, (x_t, t, noise)

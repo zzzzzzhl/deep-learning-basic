@@ -160,8 +160,8 @@ class LayerHook(Hook):
         self._data = {}
         self.positions = None
         self.gradient_handles = []
-        self.gradient_outputs = {}
-        self.direct_gradients = False
+        self.outputs = {}
+        self.keep_graph = False
         self.module = None
 
     @property
@@ -185,7 +185,8 @@ class LayerHook(Hook):
     def needs_gradients(self):
         return bool(self.active.intersection(self.gradient_captures))
 
-    def enable(self, positions = None, active = None):
+    def enable(self, positions = None, active = None, *, keep_graph = False):
+        self.keep_graph = keep_graph
         self.active = set(self.captures) if active is None else active
         self.positions = list(positions) if positions is not None else None
         super().enable()
@@ -202,7 +203,7 @@ class LayerHook(Hook):
         for handle in self.gradient_handles:
             handle.remove()
         self.gradient_handles.clear()
-        self.gradient_outputs.clear()
+        self.outputs.clear()
         self._data.clear()
 
     def remove(self):
@@ -219,27 +220,23 @@ class LayerHook(Hook):
             for path, tensor in iter_tensors(value):
                 self._data.setdefault(path, {})[name] = self._select(tensor)
 
-        if not self.needs_gradients:
-            return
+        if self.keep_graph or self.needs_gradients:
+            for path, tensor in iter_tensors(output):
+                if not tensor.requires_grad:
+                    continue
+                if self.keep_graph:
+                    self.outputs[path] = tensor
+                if self.needs_gradients:
+                    handle = tensor.register_hook(partial(self.save_gradient, path))
+                    self.gradient_handles.append(handle)
 
-        # 训练时监听反向传播，固定样本分析时由管理器统一求导
-        for path, tensor in iter_tensors(output):
-            if not tensor.requires_grad:
-                continue
-            if self.direct_gradients:
-                self.gradient_outputs[path] = tensor
-            else:
-                handle = tensor.register_hook(partial(self.save_gradient, path))
-                self.gradient_handles.append(handle)
-
-    def save_gradient(self, path, gradient, target = "loss"):
+    def save_gradient(self, path, gradient):
+        """独立梯度钩子只监听反向传播，不主动发起求导。"""
         for name, capture in self.gradient_captures.items():
-            if name not in self.active:
-                continue
-            value = capture(gradient, target)
-            if value is not None:
-                data = self._data.setdefault(path, {})
-                data.setdefault(name, {})[target] = self._select(value)
+            if name in self.active:
+                value = capture(gradient)
+                if value is not None:
+                    self._data.setdefault(path, {})[name] = self._select(value)
 
     def _select(self, output):
         """

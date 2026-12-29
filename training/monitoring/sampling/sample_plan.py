@@ -1,3 +1,4 @@
+from core import SAMPLE_TRANSFORMS, builder
 from .cache import FixedSampleCache
 from .selector import SampleSelector, dataset_indices, select_samples
 
@@ -18,6 +19,7 @@ class SamplePlan:
         self.selectors = {}
         self.caches = {}
         self.fresh = {}
+        self.transforms = _build_transforms(configs)
 
         current = {}
         fixed = {}
@@ -79,3 +81,49 @@ class SamplePlan:
                 cache = FixedSampleCache()
                 cache.load_indices(self.loaders[source], indices)
                 yield from cache.batches(active, self.visualization_batch)
+
+    def input_batches(self, task, batch, samples):
+        """
+            相同变换的采集项共用一次前向，原图和标注保留在 samples 中
+            变换依次返回 (组合参数, 模型批次)，保持样本在批次中的位置不变
+            组合参数用字典表示时，绘图可指定其中一个字段逐行对比
+        """
+        for transform, names in self.transforms:
+            selected = {}
+            for name in names:
+                if name in samples:
+                    selected[name] = samples[name]
+            if not selected:
+                continue
+
+            if transform is None:
+                yield None, task.prepare_hook_batch(batch), selected
+                continue
+
+            for variant, inputs in transform(task, batch):
+                yield variant, inputs, selected
+
+
+"""
+—————————————————————————————————————————— 样本变换 ——————————————————————————————————————————
+"""
+
+def _build_transforms(configs):
+    """按函数名和参数分组，每组只构建一次变换。"""
+    groups = []
+    for name, config in configs.items():
+        transform = config.get("transform")
+        for settings, names in groups:
+            if settings == transform:
+                names.append(name)
+                break
+        else:
+            groups.append((transform, [name]))
+
+    transforms = []
+    for settings, names in groups:
+        func = None
+        if settings:
+            func = builder.build(settings["func"], SAMPLE_TRANSFORMS, **settings.get("params", {}))
+        transforms.append((func, names))
+    return transforms

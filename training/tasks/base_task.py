@@ -18,11 +18,11 @@ class BaseTask(nn.Module, ABC):
     """
 
     default_config = {}
-    hook_targets = {}
 
     def __init__(self):
         super().__init__()
         self.on_data = None
+        self.on_forward = None
         self.sample_positions = {}
 
     @classmethod
@@ -160,24 +160,26 @@ class BaseTask(nn.Module, ABC):
         """
         return batch, None
 
+    def prepare_hook_batch(self, batch):
+        """未配置样本变换时，默认直接使用加载器提供的批次。"""
+        return batch
+
     def hook_step(self, batch):
         """
-            选中的样本共用一次额外前向计算，不参与训练和指标累计
+            使用准备好的批次执行一次额外前向计算，不参与训练和指标累计
         """
         predictions = self.forward_batch(batch)
         self.record_batch(batch, predictions)
 
     def record_batch(self, batch, predictions, losses = None, results = None):
         """
-            按钩子需求计算梯度和选中样本的预测，通过回调送出批次数据
+            先将本批次的计算图交给同步处理函数，再按需提供选中样本的预测
         """
-        manager = self.hook_manager
         if losses is None and self.sample_positions.get("losses"):
             losses = self.batch_losses(predictions, batch)
 
-        if manager.direct_gradients and manager.targets:
-            targets = manager.compute_targets(self, predictions, batch, losses)
-            manager.collect_gradients(targets, retain_graph = self.training)
+        if self.on_forward is not None:
+            self.on_forward(self, batch, predictions, losses)
 
         if self.on_data is not None:
             self.on_data(predictions = predictions)

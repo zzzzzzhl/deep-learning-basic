@@ -1,7 +1,7 @@
 import torch
 
 from core import METRICS
-from utils.ops import match_boxes, normalize_boxes
+from utils.ops import normalize_boxes, pairwise_iou
 from ...metrics import _compute_ap, compute_counts, compute_f1, compute_precision, compute_recall
 
 
@@ -42,6 +42,48 @@ def compute_map(scores, labels, correct, target_labels):
 """
 —————————————————————————————————————————— 目标检测匹配统计 ——————————————————————————————————————————
 """
+
+def match_boxes(prediction, target, iou_threshold = 0.5):
+    """
+        匹配单张图片的预测框和真实框
+        两者必须使用相同的坐标格式和尺度
+    """
+    pred_boxes = prediction["boxes"]
+    pred_labels = prediction["labels"]
+    scores = prediction["scores"]
+
+    target_boxes = target["boxes"]
+    target_labels = target["labels"]
+
+    device = pred_boxes.device
+
+    correct = torch.zeros(len(pred_boxes), dtype = torch.bool, device = device)
+    matched = torch.zeros(len(target_boxes), dtype = torch.bool, device = device)
+
+    if len(target_boxes) == 0 or len(pred_boxes) == 0:
+        return correct
+
+    ious = pairwise_iou(pred_boxes, target_boxes)
+
+    # 先排除不可能匹配的候选框，保留其误检标记
+    same_class = pred_labels.unsqueeze(1) == target_labels.unsqueeze(0)
+    candidates = same_class & (ious >= iou_threshold)
+    indices = torch.where(candidates.any(dim = 1))[0]
+    indices = indices[scores[indices].argsort(descending = True, stable = True)]
+
+    for index in indices:
+        valid = candidates[index] & ~matched
+
+        if not valid.any():
+            continue
+
+        current_ious = ious[index].masked_fill(~valid, -1)
+        best_index = current_ious.argmax()
+        correct[index] = True
+        matched[best_index] = True
+
+    return correct
+
 
 def detection_matches(prediction, target, image_size, iou_threshold):
     """

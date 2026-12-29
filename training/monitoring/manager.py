@@ -1,4 +1,5 @@
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -9,6 +10,8 @@ from utils import move_to_device
 from .callbacks import CallbackManager, LossCallback
 from .callbacks.factory import callback_actions
 from .config import build_monitoring_config
+from .providers import process_forward
+from .renderer import render_queue
 from .runtime_store import RuntimeStore
 from .sampling import SamplePlan
 
@@ -40,6 +43,7 @@ class MonitoringManager:
         self.sample_plan = None
         self._extra = {}
         self._offsets = {}
+        self._submit_drawing = None
         self._drawings = {}
         self._drawing_params = {}
         self._task_requires = {}
@@ -110,13 +114,15 @@ class MonitoringManager:
             self._source = "train" if stage == "train" else "test"
             loaders = {self._source: loader, "val": val_loader}
             self.sample_plan = self._prepare_samples(loaders, runner.task.visualization_batch)
-            with runner.task.session(stage, on_data = self.record_batch):
+            with render_queue() as submit, runner.task.session(stage, on_data = self.record_batch):
+                self._submit_drawing = submit
                 with self._activate_functions("batch", runner.epoch):
                     try:
                         yield
                     finally:
                         self._call_callbacks("on_cleanup", runner)
         finally:
+            self._submit_drawing = None
             self.sample_plan = None
             self._offsets.clear()
             self.store.clear("temporary")
@@ -196,7 +202,8 @@ class MonitoringManager:
             yield
 
         if extra:
-            self._run_extra_batch(runner, batch, extra)
+            with _extra_rng(runner.device):
+                self._run_extra_batch(runner, batch, extra)
 
     def get_data(self, name, scope = "batch", default = None):
         return self.store.get(name, scope, default)
@@ -225,8 +232,9 @@ class MonitoringManager:
             self.record_batch(**values)
 
         if event in self._extra:
-            for batch, samples in self.sample_plan.extra_batches(self._extra[event]):
-                self._run_extra_batch(runner, batch, samples)
+            with _extra_rng(runner.device):
+                for batch, samples in self.sample_plan.extra_batches(self._extra[event]):
+                    self._run_extra_batch(runner, batch, samples)
 
         with self._sample_records(event):
             if event == "on_epoch_end" and "on_best_val_loss" in self._events:
@@ -252,29 +260,26 @@ class MonitoringManager:
                     results.update(result)
 
     @contextmanager
-    def sample_context(self, runner, samples):
+    def sample_context(self, runner, samples, variant = None):
         """
             一次前向同时采集多个请求，采集完成后再通知样本回调
         """
         runner.samples = samples
+        task = runner.task
         try:
             self.emit("on_sample_begin", runner)
-            self._track_samples(samples, runner.task.sample_positions)
-            training = runner.task.training
-            with self._capture_hooks(samples, training) as outputs:
-                with torch.set_grad_enabled(training or bool(self.hook_manager.targets)):
-                    yield
+            self._track_samples(samples, task.sample_positions)
+            with self._capture_hooks(samples) as outputs, self._forward_providers(task, samples) as prepared:
+                yield
 
-            self._store_samples(samples, outputs, runner.epoch)
+            self._store_samples(samples, outputs, prepared, runner.epoch, variant)
             self.emit("on_sample_end", runner)
         finally:
-            runner.task.sample_positions.clear()
+            task.sample_positions.clear()
             runner.samples = {}
 
-    def _capture_hooks(self, samples, training):
-        """
-            只将需要层输出的样本交给 HookManager，纯回调直接读取任务结果
-        """
+    def _capture_hooks(self, samples):
+        """只将需要网络层输出的请求交给 HookManager。"""
         selected = {}
         for name, positions in samples.items():
             if name in self._hooks:
@@ -282,7 +287,33 @@ class MonitoringManager:
 
         if not selected:
             return nullcontext({})
-        return self.hook_manager.capture(selected, direct_gradients = not training)
+        return self.hook_manager.capture(selected)
+
+    @contextmanager
+    def _forward_providers(self, task, samples):
+        """仅在选中的批次接入同步转换头，求导完成后只保留各个样本的转换结果。"""
+        requests = []
+        for name, positions in samples.items():
+            action = self._drawings.get(name, {})
+            for group, provider in enumerate(action.get("graph_providers", ())):
+                params = self.callback_manager.get(name).params
+                requests.append((name, group, provider, params, positions))
+
+        prepared = {}
+
+        def process(task, batch, predictions, losses):
+            prepared.update(process_forward(
+                task, batch, predictions, losses, requests, self.hook_manager.layer_outputs
+            ))
+
+        previous = task.on_forward
+        if requests:
+            task.on_forward = process
+        try:
+            with torch.set_grad_enabled(task.training or bool(requests)):
+                yield prepared
+        finally:
+            task.on_forward = previous
 
     def _prepare_samples(self, loaders, visualization_batch):
         """
@@ -313,20 +344,29 @@ class MonitoringManager:
         """
         keep = [name for name in samples if self._captures[name]["samples"]["scope"] == "batch"]
         with self.store.isolate("batch", keep), runner.task.evaluation_mode():
-            with self._activate_functions("extra", runner.epoch), self.sample_context(runner, samples):
-                runner.task.hook_step(move_to_device(batch, runner.device))
+            batch = move_to_device(batch, runner.device)
+            with self._activate_functions("extra", runner.epoch):
+                for variant, inputs, selected in self.sample_plan.input_batches(runner.task, batch, samples):
+                    with self.sample_context(runner, selected, variant):
+                        runner.task.hook_step(inputs)
 
-    def _store_samples(self, samples, outputs, epoch):
+    def _store_samples(self, samples, outputs, prepared, epoch, variant):
         """
             按请求和样本索引关联数据，多个使用者复用同一份特征和梯度
         """
         store = self.store
         for name, selected in samples.items():
             sample = self._captures[name]["samples"]
+            reference = self._drawings.get(name, {}).get("reference")
             for position, (index, value, target) in selected.items():
                 data = {}
                 if name in self._hooks:
                     data = self.hook_manager.sample_data(name, position, outputs)
+                if reference is not None:
+                    # 只取本次前向、同一批内位置的结果，避免跨轮次或跨样本配错。
+                    if position not in prepared.get(reference, {}):
+                        raise ValueError(f"{name} 需要 {reference} 同次前向的样本 {index}，请检查触发时机和样本范围")
+                    data["provided"] = prepared[reference][position]
                 data["sample"] = value
                 data["target"] = target
                 for key in self._task_requires.get(name, ()):
@@ -336,6 +376,8 @@ class MonitoringManager:
                         data[key] = store.get(key, default = {})
 
                 record = {"index": index, "epoch": epoch, "data_source": sample["data_source"], "data": data}
+                if variant is not None:
+                    record["variant"] = variant
                 store.append(name, record, scope = sample["scope"])
                 # 只保留记录的引用，绘制后释放，不重复拷贝特征和梯度
                 if name in self._drawings:
@@ -381,7 +423,7 @@ class MonitoringManager:
         source = "train" if self.stage == "train" else "test"
         if name in self._captures:
             source = self._captures[name]["samples"]["data_source"]
-            keys = set(action["requires"]) - {"sample", "target"}
+            keys = set(action["requires"]) - {"sample", "target", "provided"}
             if name in self._hooks:
                 keys.difference_update(self.hook_manager.capture_fields(self.stage, name))
             self._task_requires[name] = keys
@@ -403,19 +445,23 @@ class MonitoringManager:
             将历史数据或待绘制样本交给指定回调，绘制后释放样本
         """
         params = self._drawing_params[name]
+        draw = partial(self.callback_manager.call, name, action["func"])
         if name not in self._captures:
             data = {}
             for key in action["requires"]:
                 data[key] = self.store.get(key, "history", {})
-            self.callback_manager.call(name, action["func"], data, params)
+            self._submit_drawing(draw, data, params)
             return
 
-        for record in self.store.get(name, "pending", []):
-            data = {"index": record["index"]}
-            for key in action["requires"]:
-                data[key] = record["data"][key]
-
-            epoch = record["epoch"] if self.stage == "train" else None
-            self.callback_manager.call(name, action["func"], data, params, epoch)
+        callback = self.callback_manager.get(name)
+        records = self.store.get(name, "pending", [])
+        for epoch, data in callback.sample_inputs(records, action["requires"]):
+            self._submit_drawing(draw, data, params, epoch if self.stage == "train" else None)
 
         self.store.clear("pending", name)
+
+
+def _extra_rng(device):
+    """额外前向中的随机时间步和噪声不改变训练的 PyTorch 随机数序列。"""
+    devices = [] if device.type == "cpu" else [device]
+    return torch.random.fork_rng(devices = devices, device_type = device.type)

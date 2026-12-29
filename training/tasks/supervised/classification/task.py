@@ -9,7 +9,6 @@ from .tracker import ClassificationTracker
 class ClassificationTask(SupervisedTask):
     """复用监督学习训练流程，独立评估时按配置统计分类指标。"""
 
-    hook_targets = {"score": "classification_score"}
     default_config = {
         "metrics": [{"type": "Accuracy"}]
     }

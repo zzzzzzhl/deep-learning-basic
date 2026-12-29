@@ -40,6 +40,11 @@ class NoiseScheduler(nn.Module):
 
         return x_t
 
+    def predict_original(self, x_t, pred_noise, t):
+        """用预测噪声从当前时间步直接估计原图，不经过反向采样。"""
+        alpha = self.alphas_cumprod[t].reshape(-1, 1, 1, 1)
+        return (x_t - torch.sqrt(1 - alpha) * pred_noise) / torch.sqrt(alpha)
+
     def step(self, x_t, pred_noise, t):
         """
             @param x_t 当前带噪图片

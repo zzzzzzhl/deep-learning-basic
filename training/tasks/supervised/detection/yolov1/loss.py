@@ -2,7 +2,8 @@ import torch
 import torch.nn.functional as F
 
 from core import LOSSES
-from utils.ops import xywh_to_xyxy, grid_to_image, box_iou
+from utils.ops import box_iou, xywh_to_xyxy
+from .ops import grid_to_image
 
 
 """

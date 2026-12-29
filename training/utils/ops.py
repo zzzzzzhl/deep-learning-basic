@@ -1,9 +1,10 @@
 """
-    计算库，所有的计算相关的内容可以在这里找到
+    可复用的坐标、几何和张量计算
 """
 
+import math
+
 import torch
-from torchvision.ops import batched_nms
 
 
 """
@@ -25,212 +26,162 @@ def xywh_to_xyxy(boxes):
     return torch.cat([left_top, right_bottom], dim = -1)
 
 
-def grid_to_image(boxes):
-    """
-        将每一个中心坐标转换成整个图的位置坐标
-        arange语法【开始值，结束值，步长】
-        meshgrid生成多维坐标，内容都是行号列号
-        stack语法按维度叠加，比如【0，0】，【1，1】按最后一个维度变成【【0，1】，【0，1】】 
-        reshape语法保持元素数量和顺序不变变成对应的形状
-    """
-    S = boxes.size(1)
+def xyxy_to_xywh(boxes):
+    """将左上角和右下角坐标转换为中心点和宽高。"""
+    center = (boxes[..., :2] + boxes[..., 2:]) / 2
+    return torch.cat([center, box_size(boxes)], dim = -1)
 
-    index = torch.arange(S, device = boxes.device)
-    grid_y, grid_x = torch.meshgrid(index, index, indexing = "ij")
 
-    grid = torch.stack([grid_x, grid_y], dim = -1)
-    grid = grid.reshape(1, S, S, 1, 2)
-
-    xy = (boxes[..., :2] + grid) / S
-    wh = boxes[..., 2:]
-
-    return torch.cat([xy, wh], dim=-1)
+def _box_scale(boxes, image_size):
+    height, width = image_size
+    return boxes.new_tensor([width, height, width, height])
 
 
 def normalize_boxes(boxes, image_size):
     """
         将像素坐标转换为归一化坐标
-        boxes：边界框坐标，格式为xyxy
+        boxes：边界框坐标，格式为 xyxy 或 xywh
         image_size：图片的高度和宽度
     """
-    height, width = image_size
+    return boxes / _box_scale(boxes, image_size)
 
-    scale = boxes.new_tensor([
-        width, height, width, height
-    ])
 
-    return boxes / scale
+def denormalize_boxes(boxes, image_size):
+    """将归一化的 xyxy 坐标还原为像素坐标。"""
+    return boxes * _box_scale(boxes, image_size)
 
 
 """
-—————————————————————————————————————————— 交并比计算 ——————————————————————————————————————————
+—————————————————————————————————————————— 边界框几何计算 ——————————————————————————————————————————
 """
+
+def box_size(boxes):
+    """计算 xyxy 框的宽高，保留坐标之差的正负号。"""
+    return boxes[..., 2:] - boxes[..., :2]
+
+
+def valid_box_mask(boxes):
+    """返回宽高均为正数的 xyxy 框对应的布尔掩码。"""
+    return (boxes[..., 2:] > boxes[..., :2]).all(dim = -1)
+
+
+def box_area(boxes):
+    """计算 xyxy 框的面积，宽高无效时面积为零。"""
+    return box_size(boxes).clamp(min = 0).prod(dim = -1)
+
 
 def box_iou(box1, box2, eps = 1e-6):
     """
-        IOU计算交际面积
-        交际坐标找两个左上角靠右靠下的，右下角靠左靠上的
+        计算两个 xyxy 框的交并比，支持广播
+        交集取两个左上角的较大值和两个右下角的较小值
         clamp表示限制数值范围，prod表示连乘
     """
     left_top = torch.maximum(box1[..., :2], box2[..., :2])
     right_bottom = torch.minimum(box1[..., 2:], box2[..., 2:])
 
-    wh = (right_bottom - left_top).clamp(min=0)
-    intersection = wh[..., 0] * wh[..., 1]
-
-    area1 = (box1[..., 2:] - box1[..., :2]).clamp(min=0).prod(dim=-1)
-    area2 = (box2[..., 2:] - box2[..., :2]).clamp(min=0).prod(dim=-1)
-
-    union = area1 + area2 - intersection
+    intersection = (right_bottom - left_top).clamp(min = 0).prod(dim = -1)
+    union = box_area(box1) + box_area(box2) - intersection
 
     return intersection / (union + eps)
 
 
 def pairwise_iou(pred_boxes, target_boxes):
     """
-        计算每个预测框与每个真实框之间的IoU
+        计算两组边界框的两两交并比，返回 [N, M] 矩阵
         pred_boxes：[N, 4]
         target_boxes：[M, 4]
     """
     pred_boxes = pred_boxes.unsqueeze(1)
     target_boxes = target_boxes.unsqueeze(0)
 
-    # 匹配时保留恰好等于阈值的 IoU，零面积框按 0 处理
+    # 不在分母添加偏移量，并集面积为零时返回 0
     return box_iou(pred_boxes, target_boxes, eps = 0).nan_to_num(nan = 0.0)
 
 
 """
-—————————————————————————————————————————— 检测后处理 ——————————————————————————————————————————
+—————————————————————————————————————————— 数值转换 ——————————————————————————————————————————
 """
 
-def detection_postprocess(boxes, scores, threshold, iou_threshold):
-    """
-        对一个批次的检测结果进行后处理
-    """
-    results = []
-
-    for image_boxes, image_scores in zip(boxes, scores, strict = True):
-        # 归一化坐标限制在图片内，排除宽高无效的框
-        image_boxes = image_boxes.clamp(0, 1)
-        valid = (image_boxes[:, 2:] > image_boxes[:, :2]).all(dim = 1)
-        image_boxes = image_boxes[valid]
-        image_scores = image_scores[valid]
-
-        # 得分过滤
-        image_boxes, confidences, labels = filter_boxes(
-            image_boxes, image_scores, threshold
-        )
-
-        # 非极大值抑制
-        image_boxes, confidences, labels = non_max_suppression(
-            image_boxes, confidences, labels, iou_threshold
-        )
-
-        results.append({
-            "boxes": image_boxes,
-            "scores": confidences,
-            "labels": labels
-        })
-
-    return results
+def denormalize_image(image, mean, std):
+    """按通道还原标准化前的像素值，保留原始取值范围。"""
+    mean = image.new_tensor(mean).reshape(-1, 1, 1)
+    std = image.new_tensor(std).reshape(-1, 1, 1)
+    return image * std + mean
 
 
-def filter_boxes(boxes, scores, threshold = 0.5):
-    """
-        根据检测得分过滤单张图片的候选框
-        boxes：边界框坐标
-        scores：各类别检测得分
-        threshold：检测得分阈值。None 表示为 AP 保留所有类别的候选得分
-    """
-    if threshold is None:
-        box_indices, labels = torch.where(torch.isfinite(scores))
-        return boxes[box_indices], scores[box_indices, labels], labels
-
-    confidences, labels = scores.max(dim = -1)
-
-    mask = confidences >= threshold
-
-    boxes = boxes[mask]
-    confidences = confidences[mask]
-    labels = labels[mask]
-
-    return boxes, confidences, labels
+def scale_to_unit(values, low, high):
+    """将指定区间线性映射到 [0, 1]。"""
+    if high <= low:
+        raise ValueError("value_range 的上限必须大于下限")
+    return (values - low) / (high - low)
 
 
-def non_max_suppression(boxes, confidences, labels, iou_threshold = 0.5):
-    """
-        按类别进行非极大值抑制
-        boxes：边界框坐标
-        confidences：检测得分
-        labels：类别标签
-        iou_threshold：重叠度阈值
-    """
-    keep = batched_nms(
-        boxes,
-        confidences,
-        labels,
-        iou_threshold
-    )
-
-    return boxes[keep], confidences[keep], labels[keep]
+def normalize_by_max(values):
+    """非负矩阵按各自的最大值归一化，全零矩阵保持为零。"""
+    maximum = values.amax(dim = (-2, -1), keepdim = True)
+    return values / maximum.clamp_min(torch.finfo(values.dtype).tiny)
 
 
 """
-—————————————————————————————————————————— 预测框与真实框匹配 ——————————————————————————————————————————
+—————————————————————————————————————————— 张量计算 ——————————————————————————————————————————
 """
 
-def match_boxes(prediction, target, iou_threshold = 0.5):
+def mean(values, dim = 0):
+    """使用 float32 对指定维度求平均，dim 可以是单个维度或多个维度。"""
+    return values.float().mean(dim = dim)
+
+
+def xy_grid(height, width, device = None):
     """
-        匹配单张图片的预测框和真实框
-        两者必须使用相同的坐标格式和尺度
+        生成形状为 [H, W, 2] 的坐标网格，每个位置保存列号 x 和行号 y
+        arange 生成行列索引，meshgrid 展开成网格，stack 在最后一维组合坐标
     """
-    pred_boxes = prediction["boxes"]
-    pred_labels = prediction["labels"]
-    scores = prediction["scores"]
+    rows = torch.arange(height, device = device)
+    columns = torch.arange(width, device = device)
+    grid_y, grid_x = torch.meshgrid(rows, columns, indexing = "ij")
+    return torch.stack([grid_x, grid_y], dim = -1)
 
-    target_boxes = target["boxes"]
-    target_labels = target["labels"]
 
-    device = pred_boxes.device
+def square_grid_size(count):
+    """返回不超过指定元素数量的最大正方形网格尺寸。"""
+    side = math.isqrt(count)
+    return side, side
 
-    correct = torch.zeros(len(pred_boxes), dtype = torch.bool, device = device)
-    matched = torch.zeros(len(target_boxes), dtype = torch.bool, device = device)
 
-    if len(target_boxes) == 0 or len(pred_boxes) == 0:
-        return correct
+def to_grid(values, grid_size = None, dim = -1):
+    """把指定维度展开为高和宽，省略网格尺寸时按正方形排列。"""
+    count = values.size(dim)
+    if grid_size is None:
+        grid_size = square_grid_size(count)
 
-    ious = pairwise_iou(pred_boxes, target_boxes)
+    height, width = grid_size
+    if height <= 0 or width <= 0 or height * width != count:
+        raise ValueError(f"网格尺寸 {height} × {width} 与长度 {count} 不匹配，请检查 grid_size")
+    return values.unflatten(dim, (height, width))
 
-    # 先排除不可能匹配的候选框，保留其误检标记
-    same_class = pred_labels.unsqueeze(1) == target_labels.unsqueeze(0)
-    candidates = same_class & (ious >= iou_threshold)
-    indices = torch.where(candidates.any(dim = 1))[0]
-    indices = indices[scores[indices].argsort(descending = True, stable = True)]
 
-    for index in indices:
-        valid = candidates[index] & ~matched
+def channel_weighted_sum(features, weights):
+    """每个通道乘以对应的权重后求和，支持 [C, H, W] 和 [B, C, H, W]。"""
+    return (features * weights[..., None, None]).sum(dim = -3)
 
-        if not valid.any():
-            continue
-
-        current_ious = ious[index].masked_fill(~valid, -1)
-        best_index = current_ious.argmax()
-        correct[index] = True
-        matched[best_index] = True
-
-    return correct
 
 """
-—————————————————————————————————————————— Grad-CAM 计算 ——————————————————————————————————————————
+—————————————————————————————————————————— 频域计算 ——————————————————————————————————————————
 """
 
-def grad_cam(features, gradients):
-    weights = gradients.mean(dim = (2, 3), keepdim = True)
+def radial_energy(images, bands):
+    """
+        对最后两个维度做正交傅里叶变换，按径向频率累加能量，保留批次和通道维度
 
-    heatmap = features * weights
+        @param bands 从直流到对角最高频率划分的等宽频带数
+    """
+    height, width = images.shape[-2:]
+    fy = torch.fft.fftfreq(height, device = images.device)
+    fx = torch.fft.fftfreq(width, device = images.device)
+    radius = torch.sqrt(fy[:, None].square() + fx.square())
+    indices = (radius * math.sqrt(2) * bands).long().clamp_max(bands - 1)
 
-    heatmap = heatmap.sum(dim = 1)
-
-    heatmap = torch.relu(heatmap)
-
-    return heatmap
+    spectrum = torch.fft.fft2(images.float(), norm = "ortho")
+    power = spectrum.abs().square().flatten(-2)
+    energy = power.new_zeros((*power.shape[:-1], bands))
+    return energy.index_add_(-1, indices.flatten(), power)

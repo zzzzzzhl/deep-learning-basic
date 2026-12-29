@@ -1,7 +1,12 @@
 from pathlib import Path
 from time import perf_counter
 
+import torch
+
 from core import BaseManager, CALLBACKS
+from utils import ops
+from ..sampling import FixedSampleCache
+from core.builder import split_param
 from ..renderer import Renderer
 from .factory import build_callbacks
 from .functions import format_epoch, save_checkpoint
@@ -120,6 +125,95 @@ class LossCallback(Callback):
 
 
 """
+—————————————————————————————————————————— 扩散模型验证 ——————————————————————————————————————————
+"""
+
+@CALLBACKS.register("diffusion_validation")
+class DiffusionValidationCallback(Callback):
+    """
+        用固定验证样本单独评估不同时间步，共用前向结果，不计入训练和验证损失
+
+        @param num_samples 取验证集前多少张图片统计误差
+        @param sample_indices 统计样本中需要保留对比图的索引
+        @param bands 频谱按半径划分的频带数
+    """
+
+    supported_stage = "train"
+
+    def __init__(self, timesteps, num_samples, seed, bands, sample_indices):
+        self.timesteps = timesteps
+        self.num_samples = num_samples
+        self.seed = seed
+        self.bands = bands
+        self.sample_indices = sample_indices
+        self.cache = FixedSampleCache()
+
+    def on_train_begin(self, trainer):
+        loader = trainer.data_manager.get("val")
+        count = min(self.num_samples, len(loader.dataset))
+        if count <= 0 or any(index < 0 or index >= count for index in self.sample_indices):
+            raise ValueError("sample_indices 必须在固定验证样本范围内")
+        if not self.timesteps or min(self.timesteps) < 0 or max(self.timesteps) >= trainer.task.noise_scheduler.timesteps:
+            raise ValueError("验证时间步超出噪声调度器范围")
+
+        self.cache.load_indices(loader, {"val": range(count)})
+        self.normalize = trainer.data_manager.get_context("normalize", "val")
+
+    @torch.no_grad()
+    def on_epoch_collect(self, trainer):
+        task = trainer.task
+        scheduler = task.noise_scheduler
+        generator = torch.Generator().manual_seed(self.seed)
+        losses = torch.zeros(len(self.timesteps))
+        errors = torch.zeros(len(self.timesteps), self.bands)
+        energy = torch.zeros(self.bands)
+        examples = {}
+        count = 0
+
+        with task.evaluation_mode():
+            for batch, selected in self.cache.batches({"val"}, task.visualization_batch):
+                images, _ = task.unpack_batch(batch)
+                original = self._pixels(images)
+                energy += ops.radial_energy(original, self.bands).sum(dim = (0, 1))
+                count += len(images)
+
+                # 每张图独立生成一份噪声，不影响训练使用的随机数序列
+                noise = torch.randn(images.shape, generator = generator).to(trainer.device)
+                images = images.to(trainer.device)
+                positions = {}
+                for position, (index, _, _) in selected["val"].items():
+                    if index in self.sample_indices:
+                        positions[index] = position
+
+                for row, step in enumerate(self.timesteps):
+                    t = torch.full((len(images),), step, device = trainer.device, dtype = torch.long)
+                    noisy = scheduler.add_noise(images, noise, t)
+                    prediction = task.forward_batch((noisy, t, noise))
+                    estimate = scheduler.predict_original(noisy, prediction, t)
+                    restored = self._pixels(estimate)
+
+                    losses[row] += (prediction - noise).square().flatten(1).mean(1).sum().cpu()
+                    errors[row] += ops.radial_energy(restored - original, self.bands).sum(dim = (0, 1))
+                    for index, position in positions.items():
+                        examples.setdefault(index, {})[step] = (
+                            original[position].clone(), self._pixels(noisy[position]), restored[position].clone()
+                        )
+
+        return {
+            "timestep_mse": dict(zip(self.timesteps, (losses / count).tolist())),
+            "spectral_error": {"steps": self.timesteps, "error": errors, "energy": energy},
+            "denoising_examples": examples
+        }
+
+    def _pixels(self, images):
+        """还原到实际显示的像素范围，频谱和对比图使用一致的图像。"""
+        images = images.float().cpu()
+        if self.normalize is not None:
+            images = ops.denormalize_image(images, self.normalize["mean"], self.normalize["std"])
+        return images.clamp(0, 1)
+
+
+"""
 —————————————————————————————————————————— 日志回调 ——————————————————————————————————————————
 """
 
@@ -200,28 +294,65 @@ class VisualizationCallback(Callback):
         接收本次绘图的数据，按样本所属轮次保存
     """
 
-    def __init__(self, renderer, save_dir, params):
+    def __init__(self, renderer, save_dir, params, provider = None):
         self.renderer = renderer
+        self.provider = provider
         self.save_dir = Path(save_dir)
-        self.params = params
+        self.compare, self.params = split_param(params, "compare")
         self.paths = None
         self.epoch = None
 
     def output_paths(self):
-        """仅被组合图引用时记录路径，同一轮的多个样本按索引区分。"""
+        """仅被组合图引用时记录路径，同一轮按样本索引和输入组合区分。"""
         if self.paths is None:
             self.paths = {}
         return self.paths
+
+    def sample_inputs(self, records, requires):
+        """
+            默认逐个绘制，指定 compare 后按轮次、样本和其余变换参数分组
+            每组按变换的执行顺序排列，只保留绘图需要的字段
+        """
+        groups = {}
+        for record in records:
+            index = record["index"]
+            epoch = record["epoch"]
+            values = {key: record["data"][key] for key in requires}
+            variant = record.get("variant", {})
+            if self.compare is not None:
+                if not isinstance(variant, dict) or self.compare not in variant:
+                    raise ValueError(f"样本变换没有提供对比字段 {self.compare}")
+                label, variant = split_param(variant, self.compare)
+
+            if isinstance(variant, dict):
+                variant = "_".join(f"{key}_{value}" for key, value in variant.items())
+
+            data = {"index": index}
+            if variant:
+                data["variant"] = variant
+            if self.compare is None:
+                yield epoch, {**data, **values}
+                continue
+
+            group = groups.setdefault((epoch, index, variant), {**data, "rows": {}})
+            group["rows"][f"{self.compare} = {label}"] = values
+
+        for (epoch, _, _), data in groups.items():
+            yield epoch, data
 
     def render(self, data, context, epoch = None):
         params = {**context, **self.params}
         directory = self.save_dir
         if epoch is not None:
             directory = directory / f"epoch_{epoch}"
+        index = data.get("index")
+        if "variant" in data:
+            directory = directory / data["variant"]
+            index = f"{index}_{data['variant']}"
         params["save_dir"] = directory
-        paths = Renderer.draw(self.renderer, data, params)
+        paths = Renderer.draw(self.renderer, data, params, provider = self.provider)
         if self.paths is not None and paths:
             if epoch != self.epoch:
                 self.paths.clear()
                 self.epoch = epoch
-            self.paths[data.get("index")] = paths
+            self.paths[index] = paths

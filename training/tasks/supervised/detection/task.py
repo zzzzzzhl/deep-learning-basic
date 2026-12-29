@@ -2,9 +2,9 @@ from torch.utils._pytree import tree_map
 
 from core import TASKS
 from ..task import SupervisedTask
+from .postprocess import detection_postprocess
 from .tracker import DetectionTracker
 from utils import move_to_device
-from utils.ops import detection_postprocess
 
 
 @TASKS.register("DetectionTask")
@@ -13,7 +13,6 @@ class DetectionTask(SupervisedTask):
         通用目标检测任务
     """
 
-    hook_targets = {"score": "detection_score"}
     default_config = {
         "postprocess": {
             "threshold": 0.5,

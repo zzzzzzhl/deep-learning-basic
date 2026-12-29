@@ -1,8 +1,10 @@
 from functools import partial
 from pathlib import Path
+from textwrap import wrap
 from PIL import Image
-import matplotlib.pyplot as plt
-from matplotlib import patheffects
+from matplotlib import cm, colors, patheffects, rc_context, rcParams
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 import math
 import torch
@@ -15,7 +17,7 @@ from torchvision.utils import save_image, draw_bounding_boxes
 
 _FONT_STYLE = {
     "font.family": "sans-serif",
-    "font.sans-serif": ["Avenir Next", "Inter", "Segoe UI", "Lato", *plt.rcParams["font.sans-serif"]],
+    "font.sans-serif": ["Avenir Next", "Inter", "Segoe UI", "Lato", *rcParams["font.sans-serif"]],
     "axes.titleweight": "semibold",
     "axes.titlecolor": "#192B46",
     "axes.labelcolor": "#475569"
@@ -34,7 +36,7 @@ _CURVE_STYLE = {
 }
 
 
-@plt.rc_context(_CURVE_STYLE)
+@rc_context(_CURVE_STYLE)
 def plot_curves(curves, save_path, title = "", xlabel = "Epoch", ylabel = "Value", *, xlim = None):
     """
         在同一个坐标系中绘制一条或多条曲线，每条曲线可以有不同的横坐标
@@ -45,7 +47,8 @@ def plot_curves(curves, save_path, title = "", xlabel = "Epoch", ylabel = "Value
     save_path = Path(save_path)
     save_path.parent.mkdir(parents = True, exist_ok = True)
 
-    figure, axis = plt.subplots(figsize = (5, 5), constrained_layout = True)
+    figure = _figure((5, 5))
+    axis = figure.subplots()
     try:
         axis.set_box_aspect(1)
         axis.xaxis.set_major_locator(MaxNLocator(integer = True, nbins = 6))
@@ -58,14 +61,51 @@ def plot_curves(curves, save_path, title = "", xlabel = "Epoch", ylabel = "Value
         axis.set_ylabel(ylabel)
         figure.savefig(save_path, dpi = 200)
     finally:
-        plt.close(figure)
+        figure.clear()
+
+
+"""
+—————————————————————————————————————————— 矩阵热力图 ——————————————————————————————————————————
+"""
+
+@rc_context(_FONT_STYLE)
+def plot_matrix(values, save_path, x_edges, y_labels, *, xlabel = "", ylabel = "",
+                title = "", colorbar_label = "", cmap = "magma", value_range = None):
+    """
+        绘制带刻度的矩阵，每行对应一个独立的观测条件
+
+        @param x_edges 每一列的左右边界，比列数多一个值
+        @param value_range 固定颜色范围，方便跨轮比较
+    """
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents = True, exist_ok = True)
+    figure = _figure((10, max(4, len(y_labels) * 0.65 + 1.7)))
+    axis = figure.subplots()
+    try:
+        low, high = value_range or (None, None)
+        heat = axis.pcolormesh(
+            x_edges, range(len(y_labels) + 1), values,
+            cmap = cmap, vmin = low, vmax = high, edgecolors = "white", linewidth = 0.5
+        )
+        axis.invert_yaxis()
+        axis.set_yticks(torch.arange(len(y_labels)) + 0.5, labels = y_labels)
+        axis.set_xticks(x_edges, labels = [f"{x:.2f}" for x in x_edges])
+        axis.set_xlabel(xlabel, labelpad = 10)
+        axis.set_ylabel(ylabel, labelpad = 10)
+        axis.set_title(title, loc = "left", fontsize = 16, pad = 16)
+        axis.tick_params(length = 0, pad = 6, colors = "#475569")
+        axis.spines[:].set_visible(False)
+        figure.colorbar(heat, ax = axis, pad = 0.03).set_label(colorbar_label)
+        figure.savefig(save_path, dpi = 180)
+    finally:
+        figure.clear()
 
 
 """
 —————————————————————————————————————————— 图片网格 ——————————————————————————————————————————
 """
 
-@plt.rc_context(_FONT_STYLE)
+@rc_context(_FONT_STYLE)
 def plot_image_grid(images, save_path, columns = 4, *, title = None, references = None,
                     colorbar = None, padding = 0, normalize = False):
     """
@@ -103,7 +143,7 @@ def plot_image_grid(images, save_path, columns = 4, *, title = None, references 
 
     offset = len(widths) - columns
     size = (3.2 * sum(widths) + (0.8 if colorbar else 0), 3.7 * rows + (0.7 if title else 0))
-    figure = plt.figure(figsize = size, constrained_layout = True)
+    figure = _figure(size)
     grid = figure.add_gridspec(rows, len(widths), width_ratios = widths)
 
     try:
@@ -123,7 +163,7 @@ def plot_image_grid(images, save_path, columns = 4, *, title = None, references 
 
         figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
     finally:
-        plt.close(figure)
+        figure.clear()
 
 
 """
@@ -191,38 +231,21 @@ def plot_layout(paths, save_path, layout = None, *, center = True):
 —————————————————————————————————————————— 向量柱状图 ——————————————————————————————————————————
 """
 
-@plt.rc_context(_FONT_STYLE)
-def plot_bar_chart(vectors, save_path, labels = None, top_k = None):
+@rc_context(_FONT_STYLE)
+def plot_bar_chart(groups, save_path):
     """
-        @param vectors 按名称组织的一维向量，保留原始数值
-        @param top_k 仅显示最大的 K 项，省略时按原顺序展示全部
+        @param groups 每个标题对应一组数值和标签，格式为 {标题: (一维向量, 标签列表)}
     """
     save_path = Path(save_path)
     save_path.parent.mkdir(parents = True, exist_ok = True)
-    count = max(vector.numel() for vector in vectors.values())
-    if top_k is not None:
-        if top_k < 1:
-            raise ValueError("top_k 必须大于 0")
-        count = min(count, top_k)
-
-    size = (5.2 * len(vectors), max(3, count * 0.36 + 1))
-    figure, axes = plt.subplots(1, len(vectors), figsize = size, squeeze = False, constrained_layout = True)
+    count = max(len(values) for values, labels in groups.values())
+    size = (5.2 * len(groups), max(3, count * 0.36 + 1))
+    figure = _figure(size)
+    axes = figure.subplots(1, len(groups), squeeze = False)
     try:
-        for axis, (name, vector) in zip(axes[0], vectors.items()):
-            if vector.ndim != 1:
-                raise ValueError(f"{name} 需要一维向量，实际形状为 {tuple(vector.shape)}")
-
-            values = vector.detach().float().cpu()
-            indices = range(len(values))
-            use_labels = labels is not None and len(labels) == len(values)
-            if top_k is not None:
-                values, indices = values.topk(min(top_k, len(values)))
-            names = []
-            for index in indices:
-                names.append(labels[int(index)] if use_labels else str(int(index)))
-
-            bars = axis.barh(range(len(values)), values.numpy(), color = "#3779BD", height = 0.68)
-            axis.set_yticks(range(len(names)), names)
+        for axis, (name, (values, labels)) in zip(axes[0], groups.items()):
+            bars = axis.barh(range(len(values)), values, color = "#3779BD", height = 0.68)
+            axis.set_yticks(range(len(labels)), labels)
             axis.invert_yaxis()
             axis.set_title(name, loc = "left", pad = 12)
             axis.bar_label(bars, fmt = "%.4g", padding = 5, color = "#334155")
@@ -232,186 +255,104 @@ def plot_bar_chart(vectors, save_path, labels = None, top_k = None):
             axis.spines[:].set_visible(False)
         figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
     finally:
-        plt.close(figure)
+        figure.clear()
 
 
 """
 —————————————————————————————————————————— 二维热力图 ——————————————————————————————————————————
 """
 
-def plot_heatmaps(maps, save_path, columns = 4, cmap = "turbo"):
-    """同一张图中的矩阵共用颜色刻度。"""
-    values = {}
-    for name, value in maps.items():
-        if value.ndim == 3 and value.size(0) == 1:
-            value = value[0]
-        if value.ndim != 2:
-            raise ValueError(f"{name} 需要二维矩阵，实际形状为 {tuple(value.shape)}")
-        values[name] = value.detach().float().cpu().numpy()
+def plot_heatmaps(maps, save_path, columns = 4, cmap = "turbo", *, title = None,
+                  background = None, references = None, interpolation = "nearest", alpha = 1,
+                  value_range = None, colorbar_label = "Value"):
+    """
+        同一张图中的矩阵共用颜色刻度
 
-    low = min(value.min() for value in values.values())
-    high = max(value.max() for value in values.values())
-    scale = plt.cm.ScalarMappable(norm = plt.Normalize(low, high), cmap = cmap)
-    images = {}
-    for name, value in values.items():
-        images[name] = partial(_draw_heatmap, heat = value, scale = scale)
-    plot_image_grid(images, save_path, columns, colorbar = (scale, "Value"))
+        @param maps 标题与二维矩阵的对应关系
+        @param background 将热力图叠加在同一张底图上，省略时单独显示
+        @param references 放在热力图左侧的参考图片
+        @param value_range 色条范围，省略时由所有矩阵的最小值和最大值确定
+    """
+    scale = _heatmap_scale([maps], cmap, value_range)
+    images = _heatmap_images(maps, scale, background, interpolation, alpha)
+    plot_image_grid(
+        images, save_path, columns, title = title, references = references,
+        colorbar = (scale, colorbar_label)
+    )
+
+
+@rc_context(_FONT_STYLE)
+def plot_heatmap_rows(rows, save_path, *, title = None, cmap = "turbo", backgrounds = None,
+                      references = None, interpolation = "nearest", alpha = 1,
+                      value_range = None, colorbar_label = "Value", missing_label = "No additional maps"):
+    """
+        每组热力图占一行，所有行共用色条，相同的列标题只显示一次
+
+        @param rows 按行名组织的热力图，每行按传入顺序排列
+        @param references 各行左侧的参考图片，行名与 rows 对应
+        @param backgrounds 各行热力图的底图
+    """
+    scale = _heatmap_scale(rows.values(), cmap, value_range)
+    panels = {}
+    for label, maps in rows.items():
+        background = backgrounds.get(label) if backgrounds else None
+        images = _heatmap_images(maps, scale, background, interpolation, alpha)
+        cells = list(references[label].items()) if references else []
+        cells.extend(images.items())
+        panels[label] = cells
+
+    columns = max(len(row) for row in panels.values())
+    shared_titles = set()
+    for column in range(columns):
+        names = {row[column][0] if column < len(row) else None for row in panels.values()}
+        if len(names) == 1:
+            shared_titles.add(column)
+
+    widths = [0.05, 0.36] + [1] * columns
+    figure = _figure((2.12 * columns + 1.8, 2.28 * len(rows) + 0.9))
+    grid = figure.add_gridspec(len(rows), len(widths), width_ratios = widths)
+    try:
+        if title:
+            figure.suptitle(title, fontsize = 16, fontweight = "semibold", color = "#192B46")
+        _draw_colorbar(figure, grid[:, 0], scale, colorbar_label)
+
+        for row, (label, cells) in enumerate(panels.items()):
+            axis = figure.add_subplot(grid[row, 1])
+            axis.set_axis_off()
+            axis.text(0.5, 0.5, label, ha = "center", va = "center",
+                      color = "#192B46", fontsize = 12, fontweight = "semibold")
+            for column, (name, image) in enumerate(cells):
+                axis = figure.add_subplot(grid[row, column + 2])
+                if row > 0 and column in shared_titles:
+                    name = ""
+                if len(name) > 22:
+                    name = "\n".join(wrap(name.replace(".", ". "), 22)).replace(". ", ".")
+                _draw_image(axis, name, image)
+                axis.title.set_fontsize(9)
+            if len(cells) < columns:
+                axis = figure.add_subplot(grid[row, len(cells) + 2:])
+                axis.set_axis_off()
+                axis.text(0.5, 0.5, "\n".join(wrap(missing_label, 22 * (columns - len(cells)))),
+                          ha = "center", va = "center", color = "#64748B", fontsize = 10)
+
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents = True, exist_ok = True)
+        figure.savefig(save_path, dpi = 150, bbox_inches = "tight")
+    finally:
+        figure.clear()
 
 
 """
-—————————————————————————————————————————— 逐层特征图 ——————————————————————————————————————————
+—————————————————————————————————————————— 边界框绘制 ——————————————————————————————————————————
 """
 
-def spatial_map(features):
+def plot_bounding_boxes(image, groups, save_path, columns = 2):
     """
-        将单层特征还原为 [C, H, W]，方形图像块序列允许带一个前置 CLS Token
+        @param groups 每组包含像素坐标 boxes、显示文本 labels 和边框颜色 color
     """
-    if features.ndim == 3:
-        return features.float()
-    if features.ndim == 2:
-        count, channels = features.shape
-        side = math.isqrt(count)
-        prefix = count - side * side
-        if side and prefix in (0, 1):
-            patches = features[prefix:]
-            return patches.T.reshape(channels, side, side).float()
-    raise ValueError(f"需要 [C, H, W] 或方形图像块序列 [N, C]，实际形状为 {tuple(features.shape)}")
-
-
-def plot_feature_maps(image, features, save_path, max_channels = None):
-    """
-        保存一张输入图和对应的各层特征图，features 按层名称组织
-    """
-    directory = Path(save_path)
-    paths = {"original": directory / "original.png"}
-    plot_image_grid(image.unsqueeze(0), paths["original"])
-    for index, (name, output) in enumerate(features.items()):
-        path = directory / f"layer_{index:02d}_{name}.png"
-        if plot_feature_map(output, path, max_channels):
-            paths[name] = path
-    return paths
-
-
-def plot_feature_map(features, save_path, max_channels = None):
-    """
-        绘制单张图片的空间特征图，跳过全连接层等输出的向量
-        features：从批次中取出的单张特征图，形状为 [C, H, W]
-        max_channels：限制展示的通道数量，None表示全部
-    """
-    if features is None or features.ndim != 3:
-        return
-
-    features = features[:max_channels].unsqueeze(1)
-    columns = math.ceil(math.sqrt(features.size(0)))
-    plot_image_grid(features, save_path, columns, padding = 2, normalize = True)
-    return save_path
-
-
-"""
-—————————————————————————————————————————— 注意力热力图 ——————————————————————————————————————————
-"""
-
-def plot_attention_maps(image, features, save_path, normalize = None):
-    """
-        对比输入图片、CLS 对各个图像块的注意力和叠加结果
-        features：按层名保存的单张图片注意力权重 [注意力头数, Token 数, Token 数]
-        normalize：预处理使用的 mean 和 std，用于还原图片颜色
-    """
-    image = restore_image(image, normalize)
-    paths = {}
-    for name, attention in features.items():
-        weights = _cls_attention(attention)
-        scale = plt.cm.ScalarMappable(norm = plt.Normalize(0, weights.max()), cmap = "hot")
-        heatmap = partial(_draw_heatmap, heat = weights, scale = scale)
-        images = {
-            "Input": image,
-            "CLS attention · head average": heatmap,
-            "Overlay": partial(heatmap, background = image, alpha = 0.45)
-        }
-        paths[name] = Path(save_path) / f"{name}.png"
-        plot_image_grid(images, paths[name], colorbar = (scale, "Attention weight"))
-    return paths
-
-
-"""
-—————————————————————————————————————————— Grad-CAM 热力图 ——————————————————————————————————————————
-"""
-
-def plot_grad_cam(image, features, gradients, save_path, normalize = None,
-                  columns = 4, caption = "Input", extra_images = None):
-    """
-        每个求导目标保存一张对比图，左侧为原图，右侧按层排列热力图
-        columns：每行展示的网络层数
-        caption：原图上方的说明
-        extra_images：附加图片的标题与图片张量
-    """
-    from .ops import grad_cam
-
-    image = restore_image(image, normalize)
-    references = {caption: image}
-    for title, value in (extra_images or {}).items():
-        references[title] = restore_image(value, normalize)
-
-    # 各层独立归一化，热力图始终叠加在原图上
-    scale = plt.cm.ScalarMappable(norm = plt.Normalize(0, 1), cmap = "turbo")
-    maps = {}
-    for layer, targets in gradients.items():
-        feature = spatial_map(features[layer])
-        for name, gradient in targets.items():
-            gradient = spatial_map(gradient)
-            heat = grad_cam(feature.unsqueeze(0), gradient.unsqueeze(0))[0]
-            heat = heat / heat.max().clamp_min(torch.finfo(heat.dtype).tiny)
-            maps.setdefault(name, {})[layer] = partial(
-                _draw_heatmap, heat = heat.detach().cpu().numpy(), scale = scale,
-                background = image, interpolation = "bilinear", alpha = 0.52
-            )
-
-    paths = {}
-    for name, layers in maps.items():
-        paths[name] = Path(save_path) / f"{name}.png"
-        plot_image_grid(
-            layers, paths[name], columns,
-            title = f"Grad-CAM  ·  {name}", references = references,
-            colorbar = (scale, "Relative intensity per layer")
-        )
-    return paths
-
-
-def restore_image(image, normalize):
-    image = image.detach().cpu().float()
-    if normalize is not None:
-        mean = image.new_tensor(normalize["mean"])[:, None, None]
-        std = image.new_tensor(normalize["std"])[:, None, None]
-        image = image * std + mean
-    return image.clamp(0, 1)
-
-
-"""
-—————————————————————————————————————————— 检测结果对比 ——————————————————————————————————————————
-"""
-
-def plot_bounding_boxes(image, groups, save_path, classes = None, columns = 2):
-    """
-        @param groups 每组包含 xyxy 坐标、类别和可选得分
-        @param classes 类别名称，省略时显示类别编号
-    """
-    height, width = image.shape[-2:]
     images = []
-    for name, group in groups.items():
-        boxes = group["boxes"]
-        if group.get("normalized", name == "prediction"):
-            boxes = boxes * boxes.new_tensor([width, height, width, height])
-
-        labels = []
-        scores = group.get("scores")
-        for index, label in enumerate(group["labels"]):
-            text = classes[int(label)] if classes is not None else str(int(label))
-            if scores is not None:
-                text = f"{text} {float(scores[index]):.2f}"
-            labels.append(text)
-
-        color = group.get("color", "green" if name == "target" else "red")
-        images.append(_draw_boxes(image, boxes, labels, color))
+    for group in groups.values():
+        images.append(_draw_boxes(image, **group))
 
     plot_image_grid(torch.stack(images), save_path, columns = columns)
 
@@ -419,6 +360,13 @@ def plot_bounding_boxes(image, groups, save_path, classes = None, columns = 2):
 """
 —————————————————————————————————————————— 内部绘图函数 ——————————————————————————————————————————
 """
+
+def _figure(size):
+    """后台绘图只使用独立画布，不创建图形界面或共享 pyplot 的当前窗口。"""
+    figure = Figure(figsize = size, constrained_layout = True)
+    FigureCanvasAgg(figure)
+    return figure
+
 
 def _draw_image(axis, title, image):
     """
@@ -438,6 +386,30 @@ def _draw_tensor(axis, image):
     if image.ndim == 3:
         image = image.permute(1, 2, 0)
     return axis.imshow(image.numpy(), cmap = "gray", vmin = 0, vmax = 1)
+
+
+def _heatmap_scale(rows, cmap, value_range):
+    if value_range is None:
+        values = [value for row in rows for value in row.values()]
+        low = min(value.min().item() for value in values)
+        high = max(value.max().item() for value in values)
+    else:
+        low, high = value_range
+    return cm.ScalarMappable(norm = colors.Normalize(low, high), cmap = cmap)
+
+
+def _heatmap_images(maps, scale, background, interpolation, alpha):
+    images = {}
+    for name, value in maps.items():
+        if value.ndim == 3 and value.size(0) == 1:
+            value = value[0]
+        if value.ndim != 2:
+            raise ValueError(f"{name} 需要二维矩阵，实际形状为 {tuple(value.shape)}")
+        images[name] = partial(
+            _draw_heatmap, heat = value.detach().float().cpu().numpy(), scale = scale,
+            background = background, interpolation = interpolation, alpha = alpha
+        )
+    return images
 
 
 def _draw_heatmap(axis, *, heat, scale, background = None, alpha = 1, interpolation = "nearest"):
@@ -464,27 +436,11 @@ def _draw_colorbar(figure, cell, scale, label):
     bar.outline.set_visible(False)
 
 
-def _cls_attention(attention):
-    """
-        取各个头的第 0 行，去掉 CLS 自身，对同一图像块的权重取平均
-    """
-    if attention.ndim != 3 or attention.size(1) != attention.size(2):
-        raise ValueError("注意力权重应为 [heads, tokens, tokens]，请挂载到 Softmax 层")
-
-    count = attention.size(-1) - 1
-    size = math.isqrt(count)
-    if size == 0 or size * size != count:
-        raise ValueError("去掉 CLS 后，图像块数量应能排列成正方形")
-
-    weights = attention[:, 0, 1:].detach().float().mean(dim = 0)
-    return weights.reshape(size, size).cpu().numpy()
-
-
 def _draw_curves(axis, curves):
     """按横坐标顺序绘制数据点，单条曲线填充阴影，多条曲线显示图例。"""
     colors = ["#3478F6", "#FF8547", "#16A085", "#8854D0", "#E74C3C", "#87651C"]
     if len(curves) > len(colors):
-        colors = plt.get_cmap("turbo", len(curves)).colors
+        colors = cm.turbo.resampled(len(curves)).colors
 
     for index, (name, values) in enumerate(curves.items()):
         x = sorted(values)
@@ -526,7 +482,10 @@ def _draw_curves(axis, curves):
     for spine in axis.spines.values():
         spine.set_color("#E2E8F0")
 
-    if len(curves) > 1:
+    if len(curves) > 3:
+        axis.legend(loc = "upper center", bbox_to_anchor = (0.5, -0.16),
+                    ncol = 3, frameon = False, labelcolor = "#475569")
+    elif len(curves) > 1:
         axis.legend(frameon = False, labelcolor = "#475569")
 
 

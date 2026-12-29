@@ -3,6 +3,7 @@ from pathlib import Path
 import torch
 
 from core import CALLBACKS
+from ..renderer import Renderer
 
 
 """
@@ -57,3 +58,30 @@ def save_checkpoint(trainer, path):
         checkpoint["normalize"] = data["normalize"]
 
     torch.save(checkpoint, path)
+
+
+"""
+—————————————————————————————————————————— 图片生成 ——————————————————————————————————————————
+"""
+
+@CALLBACKS.register("sample_images")
+def sample_images(evaluator, num_samples, image_shape, save_dir, columns = 4, seed = None):
+    """
+        测试结束后生成一组图片，沿用测试集的归一化参数还原像素值
+
+        @param image_shape 单张图片的形状 [C, H, W]
+        @param seed 固定整个采样过程的随机数序列
+    """
+    device = evaluator.device
+    devices = [] if device.type == "cpu" else [device]
+    with torch.random.fork_rng(devices = devices, device_type = device.type):
+        if seed is not None:
+            torch.manual_seed(seed)
+        images = evaluator.task.sample((num_samples, *image_shape))
+
+    params = {
+        "save_dir": save_dir,
+        "columns": columns,
+        "normalize": evaluator.data_manager.get_context("normalize", "test")
+    }
+    Renderer.draw("image_grid", {"sample": images}, params, provider = "restore_image")

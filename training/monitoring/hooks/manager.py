@@ -1,11 +1,8 @@
 from contextlib import ExitStack, contextmanager
 
-import torch
-
-from core import BaseManager, HOOKS, HOOK_TARGETS, builder
+from core import BaseManager, HOOKS, builder
 from .captures import get_capture_fields
 from .hooks import Hook, LayerHook, resolve_layers, select_layers
-from .targets import resolve_target
 
 
 """
@@ -30,8 +27,6 @@ class HookManager(BaseManager):
         self.prepared_hooks = {}
         self.stage_requests = {}
         self.requests = {}
-        self.targets = []
-        self.direct_gradients = False
 
     @classmethod
     def build(cls, config, manager = None):
@@ -81,7 +76,11 @@ class HookManager(BaseManager):
                     key, settings = layers[module]
                     paths[path] = key
                     self._merge_captures(settings, fields)
-                requests[name] = {"paths": paths, "fields": fields}
+                request = requests.setdefault(name, {"paths": {}, "fields": {}, "groups": {}})
+                request["paths"].update(paths)
+                request["fields"].update(fields)
+                if isinstance(func, dict) and "group" in func:
+                    request["groups"][func["group"]] = paths
 
         # 先执行用户函数，再采集该层最终输出
         for module, (key, settings) in layers.items():
@@ -98,14 +97,11 @@ class HookManager(BaseManager):
         return request.get("fields", {})
 
     def _merge_captures(self, settings, captures):
-        """
-            求导目标按当前批次合并，同名采集的其余参数必须一致
-        """
+        """同层同名的采集项共用参数。"""
         for name, params in captures.items():
-            _, config = builder.split_param(params, "targets")
-            if name in settings and settings[name] != config:
+            if name in settings and settings[name] != params:
                 raise ValueError(f"同一层的 {name} 采集参数不同，请用 name 区分")
-            settings[name] = config
+            settings[name] = params
 
     @contextmanager
     def activate(self, functions):
@@ -124,64 +120,41 @@ class HookManager(BaseManager):
             self.inactive = previous
 
     @contextmanager
-    def capture(self, samples, direct_gradients = False):
+    def capture(self, samples):
         """
-            根据当前样本启用采集，分发结果后立即释放计算图和当前批次的钩子
+            同一层只采集一次，仅在需要同步计算时保留原始输出
         """
         positions = {}
         active = {}
-        targets = {}
+        keep_graph = set()
         for name, selected in samples.items():
-            if name not in self.requests:
-                continue
-            config = self.requests[name]
-            for key in config["paths"].values():
+            request = self.requests[name]
+            for key in request["paths"].values():
                 positions.setdefault(key, set()).update(selected)
-                for capture, item in config["fields"].items():
-                    active.setdefault(key, set()).add(capture)
-                    if capture in self.get(key).gradient_captures:
-                        for target in item.get("targets", ["loss"]):
-                            targets[target] = None
+                active.setdefault(key, set()).update(request["fields"])
+                if request["groups"]:
+                    keep_graph.add(key)
 
         outputs = {}
-        gradient_hooks = []
         try:
-            # 同一层可复用于不同场景，只有本次选中的采集项参与计算
             for key, indices in positions.items():
-                hook = self.get(key)
-                hook.enable(sorted(indices), active[key])
-
-            # 手动挂载的层也可以参与本次分析
-            for key, hook in self.hooks.items():
-                if not isinstance(hook, LayerHook):
-                    continue
-                if not hook.enabled or not hook.needs_gradients:
-                    continue
-                gradient_hooks.append(hook)
-                if key not in active:
-                    for capture in hook.gradient_captures.values():
-                        for target in getattr(capture, "targets", None) or ["loss"]:
-                            targets[target] = None
-            self.targets = list(targets)
-            # 只有原始训练损失能直接复用训练的反向传播
-            self.direct_gradients = direct_gradients or "loss" in HOOK_TARGETS or any(
-                name != "loss" for name in targets
-            )
-            for hook in gradient_hooks:
-                hook.direct_gradients = self.direct_gradients
+                self.get(key).enable(sorted(indices), active[key], keep_graph = key in keep_graph)
 
             yield outputs
 
             for key in positions:
                 outputs[key] = self.get(key).get_samples()
         finally:
-            for hook in gradient_hooks:
-                hook.direct_gradients = False
-                hook.gradient_outputs.clear()
             for key in positions:
                 self.disable(key)
-            self.targets = []
-            self.direct_gradients = False
+
+    def layer_outputs(self, name, group):
+        """按配置顺序取出一组层的原始输出，供前向结束时的 Provider 使用。"""
+        outputs = {}
+        for path, key in self.requests[name]["groups"][group].items():
+            for suffix, tensor in self.get(key).outputs.items():
+                outputs[path + suffix] = tensor
+        return outputs
 
     def sample_data(self, request_name, position, outputs):
         """
@@ -194,60 +167,12 @@ class HookManager(BaseManager):
         config = self.requests[request_name]
         for path, key in config["paths"].items():
             values = outputs[key][position]
-            for name, item in config["fields"].items():
+            for name in config["fields"]:
                 for suffix, captures in values.items():
                     if name not in captures:
                         continue
-                    value = captures[name]
-                    if name in self.get(key).gradient_captures:
-                        value = {target: value[target] for target in item.get("targets", ["loss"]) if target in value}
-                        if not value:
-                            continue
-                    data.setdefault(name, {})[path + suffix] = value
+                    data.setdefault(name, {})[path + suffix] = captures[name]
         return data
-
-    def compute_targets(self, task, predictions, batch, losses = None):
-        """只计算当前钩子需要的目标，多个损失分项共用一次计算结果。"""
-        targets = {}
-        if losses is not None:
-            losses = task.loss_dict(losses)
-
-        for name in self.targets:
-            func = resolve_target(name, task)
-            if func is not None:
-                targets[name] = func(predictions, batch)
-                continue
-
-            if losses is None:
-                losses = task.batch_losses(predictions, batch)
-            targets[name] = losses[name]
-
-        return targets
-
-    def collect_gradients(self, targets, retain_graph = False):
-        """
-            每个目标统一求导一次，训练批次保留计算图供主损失反向传播
-        """
-        outputs = []
-        sources = []
-        for hook in self.hooks.values():
-            if not isinstance(hook, LayerHook) or not hook.direct_gradients:
-                continue
-            for path, output in hook.gradient_outputs.items():
-                outputs.append(output)
-                sources.append((hook, path))
-        if not outputs:
-            raise ValueError("当前批次没有可求导的层输出，请检查钩子挂载位置")
-
-        for index, (name, value) in enumerate(targets.items()):
-            gradients = torch.autograd.grad(
-                value, outputs,
-                retain_graph = retain_graph or index + 1 < len(targets),
-                allow_unused = True
-            )
-            for (hook, path), gradient in zip(sources, gradients, strict = True):
-                if gradient is not None:
-                    hook.save_gradient(path, gradient, name)
 
     def register(self, name, module, hook, stage = None, layer = None):
         """

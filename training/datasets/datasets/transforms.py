@@ -7,6 +7,7 @@ from PIL import Image
 from torchvision import transforms as T
 from torchvision.transforms import Compose, InterpolationMode, functional as F, v2
 from core import Config, TRANSFORMS, builder
+from utils.ops import valid_box_mask
 import torch.nn.functional as NF
 
 __all__ = [
@@ -399,6 +400,6 @@ def _detection_affine(sample, scale, dx, dy):
     # 裁掉超出图片的部分，完全移出图片的框和标签一起删除。
     boxes[:, 0::2].clamp_(0, width)
     boxes[:, 1::2].clamp_(0, height)
-    keep = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
+    keep = valid_box_mask(boxes)
 
     return image, {**target, "boxes": boxes[keep], "labels": target["labels"][keep]}
